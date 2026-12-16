@@ -1,3 +1,3 @@
 # Tarot Engine V2
 
-Public source code only. Never commit real reading records, private definitions, scoring matrices, database files, credentials or deployment configuration. Development bootstrap; not yet production-ready.
+Code-only transactional tarot runtime. No real readings, credentials or private configuration belong here. See [architecture and cutover contract](ARCHITECTURE.md). Python 3.11+, no third-party runtime dependencies. Run synthetic tests with `python -m unittest -v`. Initial development foundation, not production-ready.

@@ -1,0 +1,82 @@
+"""Read-only legacy Git snapshot importer. Private local checkout only."""
+import hashlib, json, subprocess
+from pathlib import Path
+from engine import canonical, digest, require
+
+def git(root,*args):
+    return subprocess.check_output(["git","-C",str(root),*args])
+def git_blob(data):
+    return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+def snapshot(root,ref):
+    commit=git(root,"rev-parse",ref+"^{commit}").decode().strip()
+    entries={}
+    for line in git(root,"ls-tree","-rz",commit).split(b"\0"):
+        if not line: continue
+        meta,path=line.split(b"\t",1)
+        mode,kind,sha=meta.decode().split()
+        require(kind=="blob","Unsupported non-blob entry")
+        entries[path.decode()]=sha
+    def read(path,expected=None):
+        require(path in entries,"Missing source path: "+path)
+        data=git(root,"cat-file","blob",entries[path])
+        require(git_blob(data)==entries[path] and (expected is None or expected==entries[path]),"Git blob mismatch: "+path)
+        return data
+    return commit,entries,read
+
+def reconcile(root,ref="HEAD",db=None):
+    commit,entries,read=snapshot(root,ref)
+    manifest=json.loads(read("data/reading-ledger-v2/manifest.json"))
+    base=manifest["baseline"]
+    master=[json.loads(x) for x in read(base["master"]["path"],base["master"]["blob"]).splitlines() if x.strip()]
+    scores=json.loads(read(base["scoring"]["path"],base["scoring"]["blob"]))["rows"]
+    require(len(master)==base["master"]["rows"] and len(scores)==base["scoring"]["rows"],"Baseline count mismatch")
+    read(base["checkpoint"]["path"],base["checkpoint"]["blob"])
+    batches=set()
+    for s in manifest["segments"]:
+        require(s["batch"] not in batches,"Duplicate segment batch")
+        batches.add(s["batch"])
+        seg=json.loads(read(s["path"],s["blob"]))
+        require(seg["batch"]==s["batch"] and len(seg["master"])==s["masterRows"] and len(seg["scores"])==s["scoreRows"],"Segment identity/count mismatch")
+        read(seg["archive"]["path"],seg["archive"]["blob"])
+        master.extend(seg["master"]);scores.extend(seg["scores"])
+    require(len(master)==manifest["counts"]["master"] and len(scores)==manifest["counts"]["score"],"Manifest total mismatch")
+    def duplicates(rows,fields):
+        seen=set(); dup=0
+        for row in rows:
+            key=tuple(row.get(f) for f in fields)
+            if key in seen: dup+=1
+            seen.add(key)
+        return dup
+    receipt={"commit":commit,"files":len(entries),"masterRows":len(master),"scoreRows":len(scores),"segments":len(batches),"through":manifest["through"],"duplicateMasterIds":duplicates(master,["id"]),"duplicateScorePositions":duplicates(scores,["id","position"]),"status":"legacy_preserved_not_promoted"}
+    if db is not None:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            previous=db.execute("SELECT receipt FROM migrations WHERE snapshot=?",(commit,)).fetchone()
+            if previous:
+                require(json.loads(previous[0])==receipt,"Conflicting migration receipt")
+                return receipt
+            for path,sha in sorted(entries.items()):
+                raw=read(path,sha)
+                db.execute("INSERT INTO source_files VALUES(?,?,?,?,?)",(commit,path,sha,digest(raw),raw))
+            for kind,rows in (("master",master),("score",scores)):
+                for i,row in enumerate(rows):
+                    raw=canonical(row)
+                    db.execute("INSERT INTO legacy_rows VALUES(?,?,?,?,?)",(commit,kind,i,raw,digest(raw)))
+            db.execute("INSERT INTO migrations VALUES(?,?)",(commit,canonical(receipt)))
+        require(db.execute("SELECT count(*) FROM source_files WHERE snapshot=?",(commit,)).fetchone()[0]==len(entries),"Source count readback failure")
+    return receipt
+
+def compact_bundle(definition,registry,matrix,dataset):
+    """Convert private V1 compact lookup without changing scores or deck ordering."""
+    from engine import DECK, qkey, validate_bundle
+    require(tuple(registry["cards"])==DECK and matrix["orientationOrder"]==["U","R"],"Deck/orientation order mismatch")
+    require(matrix["shape"]==[len(matrix["questionIds"]),78,2] and len(matrix["scores"])==len(matrix["questionIds"])*156,"Matrix shape mismatch")
+    lookup={}
+    for i,qid in enumerate(matrix["questionIds"]):
+        question,target=registry["questions"][qid]
+        key=qkey({"question":question,"target":target})
+        require(key not in lookup,"Duplicate matrix question key")
+        lookup[key]=matrix["scores"][i*156:(i+1)*156]
+    bundle={"version":definition["id"],"matrixVersion":matrix["matrixVersion"],"productionApproved":matrix["productionApproved"],"dataset":dataset,"standard105":len(definition["spreads"])==11,"spreads":definition["spreads"],"matrix":lookup}
+    validate_bundle(bundle)
+    return bundle
