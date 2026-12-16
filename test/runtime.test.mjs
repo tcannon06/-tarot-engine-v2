@@ -33,7 +33,7 @@ test("105 synthetic positions preserve full narratives, 89 full and 83 adjusted"
  try{
  const counts=[13,18,6,6,6,9,7,12,10,8,10],matrix={};let ordinal=0;
  const spreads=counts.map((n,k)=>({spread:"S"+k,positions:Array.from({length:n},(_,p)=>{
- const idx=ordinal++,q={position:p+1,question:"Synthetic question "+idx,target:"Synthetic target "+idx,theme:"T"+(idx%8),eligible:idx<89,adjusted:idx<83};if(q.eligible)matrix[JSON.stringify([q.question,q.target])]=Array.from({length:156},(_,i)=>(i+idx)%5-2);return q})}));
+ const idx=ordinal++,q={position:p+1,question:"Synthetic question "+idx,target:idx<89?"Synthetic target "+idx:null,theme:idx<89?"T"+(idx%8):null,eligible:idx<89,adjusted:idx<83};if(q.eligible)matrix[JSON.stringify([q.question,q.target])]=Array.from({length:156},(_,i)=>(i+idx)%5-2);return q})}));
  const b={version:"synthetic-105",matrixVersion:"synthetic",productionApproved:false,dataset:"synthetic",standard105:true,spreads,matrix};
  const h=e.register(db,b).configHash;e.intent(db,"batch",h);
  const trace={id:"batch",protocol:e.PROTOCOL,start:"2026-01-01T23:59:00-08:00",end:"2026-01-02T00:00:00-08:00",failed:false,cardCount:105,results:spreads.map((s,k)=>({spread:s.spread,readingId:"R"+k,deckSession:"D"+k,cards:s.positions.map((_,i)=>[e.DECK[(i+k)%78],i%2?"R":"U"])}))};

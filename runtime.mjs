@@ -55,7 +55,7 @@ function validateBundle(b){
  if(b.benchmark){require(nonempty(b.benchmark.version)&&nonempty(b.benchmark.sourceHash)&&Number.isFinite(b.benchmark.positionWeighted)&&Number.isFinite(b.benchmark.themeBalanced),"Unpinned benchmark");}
  if(b.mirror)require(b.spreads.every(s=>s.positions.every(q=>typeof q.comparisonEligible==="boolean"&&nonempty(q.originalQuestion))),"Mirror mapping required");
  for(const s of b.spreads){require(nonempty(s.spread)&&s.positions.length>0&&s.positions.length<=78,"Spread identity/count");
- for(const [i,q] of s.positions.entries()){require(q.position===i+1&&nonempty(q.question)&&nonempty(q.target)&&typeof q.eligible==="boolean"&&typeof q.adjusted==="boolean"&&(!q.adjusted||q.eligible),"Invalid question");
+ for(const [i,q] of s.positions.entries()){require(q.position===i+1&&nonempty(q.question)&&(!q.eligible||nonempty(q.target))&&typeof q.eligible==="boolean"&&typeof q.adjusted==="boolean"&&(!q.adjusted||q.eligible),"Invalid question");
  if(q.eligible){const a=b.matrix[qkey(q)];require(nonempty(q.theme)&&Array.isArray(a)&&a.length===156&&a.every(scoreValid),"Missing/incomplete matrix");}}}
  return b;
 }
