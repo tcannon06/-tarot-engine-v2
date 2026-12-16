@@ -24,7 +24,9 @@ def snapshot(root,ref):
     return commit,entries,read
 
 def reconcile(root,ref="HEAD",db=None):
-    commit,entries,read=snapshot(root,ref)
+    return reconcile_snapshot(*snapshot(root,ref),db=db)
+
+def reconcile_snapshot(commit,entries,read,db=None):
     manifest=json.loads(read("data/reading-ledger-v2/manifest.json"))
     base=manifest["baseline"]
     master=[json.loads(x) for x in read(base["master"]["path"],base["master"]["blob"]).splitlines() if x.strip()]
@@ -58,7 +60,27 @@ def reconcile(root,ref="HEAD",db=None):
         pointer=json.loads(read(pointer_path)); checkpoint=json.loads(read(pointer["path"],pointer["blob"]))
         expected=checkpoint.get("total",{})
         parity["checkpoint"]={"path":pointer["path"],"rows":expected.get("rows"),"n":expected.get("n"),"sum":expected.get("sum"),"index":expected.get("index")}
-        parity["checkpointMatches"]=(parity["rows"]==expected.get("rows") and parity["known"]==expected.get("n") and parity["sum"]==expected.get("sum") and parity["availableIndex"]==expected.get("index"))
+        import math
+        def matches(metric,ref):
+            x,y=metric["index"],ref.get("index")
+            return metric["n"]==ref.get("n") and metric["sum"]==ref.get("sum") and (x==y or (x is not None and y is not None and math.isclose(x,y,abs_tol=1e-10)))
+        def available(rows):
+            valid=[r for r in rows if r.get("eligible") is True and r.get("adjusted") is True and type(r.get("score")) is int and -2<=r["score"]<=2]
+            n=len(valid);s=sum(r["score"] for r in valid)
+            return {"n":n,"sum":s,"index":50*s/n if n else None}
+        from collections import defaultdict
+        byday=defaultdict(list)
+        for row in scores:byday[row.get("date")].append(row)
+        discrepancies=[]
+        if parity["rows"]!=expected.get("rows") or not matches(available(scores),expected):discrepancies.append("total")
+        for theme,ref in expected.get("themes",{}).items():
+            if not matches(available([r for r in scores if r.get("theme")==theme]),ref):discrepancies.append("total/theme/"+theme)
+        for day,ref in checkpoint.get("daily",{}).items():
+            if not matches(available(byday.get(day,[])),ref):discrepancies.append("day/"+day)
+            for theme,tref in ref.get("themes",{}).items():
+                if not matches(available([r for r in byday.get(day,[]) if r.get("theme")==theme]),tref):discrepancies.append("day/"+day+"/"+theme)
+        parity["checkpointMatches"]=not discrepancies
+        parity["discrepancies"]=discrepancies
     receipt={"historicalAvailable":parity,"commit":commit,"files":len(entries),"masterRows":len(master),"scoreRows":len(scores),"segments":len(batches),"through":manifest["through"],"duplicateMasterIds":duplicates(master,["id"]),"duplicateScorePositions":duplicates(scores,["id","position"]),"status":"legacy_preserved_not_promoted"}
     if db is not None:
         with db:

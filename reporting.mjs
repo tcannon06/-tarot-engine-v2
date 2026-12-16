@@ -41,7 +41,8 @@ export function readingPresentation(a){
  const sections=a.records.map(s=>{
  const rows=s.positions.map(p=>({position:p.position,question:p.question,card:p.card,orientation:p.orientation,interpretation:p.interpretation,alternatives:p.alternatives,score:value(p),date:p.date??null}));
  const m=a.metrics.adjusted.spreads[s.spread]??null;
- const markdown=["### "+esc(s.spread),m?"Adjusted index: "+m.index.toFixed(2)+" | Raw sum: "+m.sum+" | Eligible: "+m.eligible:"Not scored","| Position | Card | Score |","|---:|---|---:|",...s.positions.map(p=>"| "+[p.position,card(p),value(p)??"—"].join(" | ")+" |"),...s.positions.flatMap(p=>["**"+p.position+". "+esc(p.question)+"** — "+card(p),p.interpretation,"Alternative: "+p.alternatives]),s.summary].join("\n\n");
+ const grid=["| Position | Card | Score |","|---:|---|---:|",...s.positions.map(p=>"| "+[p.position,card(p),value(p)??"—"].join(" | ")+" |")].join("\n");
+ const markdown=["### "+esc(s.spread),m&&finite(m.index)?"Adjusted index: "+m.index.toFixed(2)+" | Raw sum: "+m.sum+" | Eligible: "+m.eligible:"Not scored",grid,...s.positions.flatMap(p=>["**"+p.position+". "+esc(p.question)+"** — "+card(p),p.interpretation,"Alternative: "+p.alternatives]),s.summary].join("\n\n");
  return {spread:s.spread,rows,metrics:m,summary:s.summary,markdown};
  });
  let communication=null;

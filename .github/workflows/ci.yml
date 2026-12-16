@@ -11,7 +11,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m unittest -v
-      - run: python -m py_compile engine.py migration.py cli.py draw_receipt.py
+      - run: python -m py_compile engine.py migration.py cli.py draw_receipt.py siteground_migration.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
