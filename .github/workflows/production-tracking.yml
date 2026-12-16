@@ -1,0 +1,48 @@
+name: Production tracking archive
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'production/inbox/**'
+permissions:
+  contents: write
+concurrency:
+  group: production-tracking-archive
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Process registered captured submissions
+        run: |
+          set -euo pipefail
+          for file in production/inbox/*.json; do
+            id=$(basename "$file" .json)
+            if [ ! -f "production/archives/$id.json" ]; then
+              node git-production.mjs "$file"
+            fi
+          done
+      - name: Commit archive and historical ledger
+        run: |
+          set -euo pipefail
+          git add -- production/archives/ production/ledger/
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Archive verified production tracking session"
+            git push origin HEAD:main
+          fi
+      - name: Read back remote immutable records
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          for file in production/archives/*.json production/ledger/*.json; do
+            git show "origin/main:$file" | cmp "$file" -
+          done

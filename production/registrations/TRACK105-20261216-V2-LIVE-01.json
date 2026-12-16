@@ -1,0 +1,493 @@
+{
+  "id": "TRACK105-20261216-V2-LIVE-01",
+  "kind": "standard105",
+  "historicalLedgerEligible": true,
+  "drawType": "primary",
+  "date": "2026-12-16",
+  "protocol": "RWS78; secrets.SystemRandom; separate fresh deck per spread; without replacement; independent 50/50 orientations",
+  "configuration": "production/config/TRACK105-v1.json",
+  "spreads": [
+    {
+      "spread": "RS13-v2",
+      "positions": [
+        {
+          "position": 1,
+          "question": "What is his predominant emotional state?"
+        },
+        {
+          "position": 2,
+          "question": "What is the emotional effect of my most recent communication on him?"
+        },
+        {
+          "position": 3,
+          "question": "What feelings of love does he have toward me?"
+        },
+        {
+          "position": 4,
+          "question": "What regard does he have for my well-being?"
+        },
+        {
+          "position": 5,
+          "question": "What personal affection does he have for me?"
+        },
+        {
+          "position": 6,
+          "question": "What is his romantic disposition toward me?"
+        },
+        {
+          "position": 7,
+          "question": "How does he experience our separation?"
+        },
+        {
+          "position": 8,
+          "question": "How receptive is he to further communication from me?"
+        },
+        {
+          "position": 9,
+          "question": "What are his intentions regarding my continued presence in his life?"
+        },
+        {
+          "position": 10,
+          "question": "What is his emotional attachment to me?"
+        },
+        {
+          "position": 11,
+          "question": "What is his desire for reconciliation?"
+        },
+        {
+          "position": 12,
+          "question": "What is his willingness to repair our relationship?"
+        },
+        {
+          "position": 13,
+          "question": "What action does he intend to take toward reconciliation?"
+        }
+      ]
+    },
+    {
+      "spread": "RS18-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "What is the current trajectory of our relationship?"
+        },
+        {
+          "position": 2,
+          "question": "Does he consider our separation permanent?"
+        },
+        {
+          "position": 3,
+          "question": "What remains unfinished between us?"
+        },
+        {
+          "position": 4,
+          "question": "What is the potential for reconciliation?"
+        },
+        {
+          "position": 5,
+          "question": "What is the longer-term trajectory of our relationship?"
+        },
+        {
+          "position": 6,
+          "question": "What is his emotional attachment to me?"
+        },
+        {
+          "position": 7,
+          "question": "What is his romantic attachment to me?"
+        },
+        {
+          "position": 8,
+          "question": "What is his desire for closure?"
+        },
+        {
+          "position": 9,
+          "question": "How accepting is he of our separation?"
+        },
+        {
+          "position": 10,
+          "question": "What emotional wounds remain unresolved?"
+        },
+        {
+          "position": 11,
+          "question": "How open is he to forgiveness?"
+        },
+        {
+          "position": 12,
+          "question": "How open is he to reconsideration?"
+        },
+        {
+          "position": 13,
+          "question": "How open is he to communication?"
+        },
+        {
+          "position": 14,
+          "question": "How open is he to friendship?"
+        },
+        {
+          "position": 15,
+          "question": "What is the obstacle to reconciliation?"
+        },
+        {
+          "position": 16,
+          "question": "What is the potential for rebuilding trust?"
+        },
+        {
+          "position": 17,
+          "question": "What is the potential for romantic renewal?"
+        },
+        {
+          "position": 18,
+          "question": "What is the outlook for our long-term connection?"
+        }
+      ]
+    },
+    {
+      "spread": "FS06-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "Does he consider the separation permanent?"
+        },
+        {
+          "position": 2,
+          "question": "How firmly settled is his decision?"
+        },
+        {
+          "position": 3,
+          "question": "Is his position becoming more entrenched or softening?"
+        },
+        {
+          "position": 4,
+          "question": "What remains emotionally unresolved?"
+        },
+        {
+          "position": 5,
+          "question": "Does he envision me having any place in his future?"
+        },
+        {
+          "position": 6,
+          "question": "What is the longer-term trajectory of our connection?"
+        }
+      ]
+    },
+    {
+      "spread": "RTS06-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "How does he perceive my return to silence following my apology?"
+        },
+        {
+          "position": 2,
+          "question": "What is the emotional effect of my return to silence on him?"
+        },
+        {
+          "position": 3,
+          "question": "Does he recognize my return to silence as respect for his boundaries and need for space?"
+        },
+        {
+          "position": 4,
+          "question": "How does my return to silence affect his existing tension and emotional defenses?"
+        },
+        {
+          "position": 5,
+          "question": "How does my return to silence influence his perception of my sincerity and intentions?"
+        },
+        {
+          "position": 6,
+          "question": "What is the near-term effect of my return to silence on our connection and communication?"
+        }
+      ]
+    },
+    {
+      "spread": "BU06-v2",
+      "positions": [
+        {
+          "position": 1,
+          "question": "What is his current position on blocking me?"
+        },
+        {
+          "position": 2,
+          "question": "Has he considered unblocking me?"
+        },
+        {
+          "position": 3,
+          "question": "What would motivate him to unblock me?"
+        },
+        {
+          "position": 4,
+          "question": "What motivates him to maintain the block?"
+        },
+        {
+          "position": 5,
+          "question": "How does my return to silence following my apology influence his position on blocking and unblocking me?"
+        },
+        {
+          "position": 6,
+          "question": "What is the potential trajectory of unblocking?"
+        }
+      ]
+    },
+    {
+      "spread": "HHS09-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "What is the current state of my heart?"
+        },
+        {
+          "position": 2,
+          "question": "What is the heart blockage between us?"
+        },
+        {
+          "position": 3,
+          "question": "What is the current state of his heart?"
+        },
+        {
+          "position": 4,
+          "question": "What is the current state of my head?"
+        },
+        {
+          "position": 5,
+          "question": "What is the head blockage between us?"
+        },
+        {
+          "position": 6,
+          "question": "What is the current state of his head?"
+        },
+        {
+          "position": 7,
+          "question": "What is the current state of my soul?"
+        },
+        {
+          "position": 8,
+          "question": "What is the soul blockage between us?"
+        },
+        {
+          "position": 9,
+          "question": "What is the current state of his soul?"
+        }
+      ]
+    },
+    {
+      "spread": "LOVE07-current-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "What is the symbolic nature of his love for me now?"
+        },
+        {
+          "position": 2,
+          "question": "What symbolism surrounds his current affection for me as an individual?"
+        },
+        {
+          "position": 3,
+          "question": "What symbolism surrounds his current attachment to the love and care I gave him?"
+        },
+        {
+          "position": 4,
+          "question": "What emotional needs does the connection symbolically represent for him now?"
+        },
+        {
+          "position": 5,
+          "question": "What symbolism surrounds his current willingness to reciprocate my love?"
+        },
+        {
+          "position": 6,
+          "question": "What symbolism surrounds his current willingness to sustain the relationship through difficulties?"
+        },
+        {
+          "position": 7,
+          "question": "What is the overall symbolic distinction now between loving me and loving the way I loved him?"
+        }
+      ]
+    },
+    {
+      "spread": "ACS12",
+      "positions": [
+        {
+          "position": 1,
+          "question": "What is the symbolic outlook for him having read my apology?"
+        },
+        {
+          "position": 2,
+          "question": "What is his current emotional receptivity to my apology?"
+        },
+        {
+          "position": 3,
+          "question": "What is his predominant emotional reaction to my apology?"
+        },
+        {
+          "position": 4,
+          "question": "How does he perceive my sincerity and accountability?"
+        },
+        {
+          "position": 5,
+          "question": "Did hearing from me evoke happiness, affection or fond memories?"
+        },
+        {
+          "position": 6,
+          "question": "What painful or unresolved feelings did the apology bring forward?"
+        },
+        {
+          "position": 7,
+          "question": "How has my apology influenced his lingering anger or resentment?"
+        },
+        {
+          "position": 8,
+          "question": "How has my apology influenced his personal feelings toward me?"
+        },
+        {
+          "position": 9,
+          "question": "How has my apology influenced his disposition toward forgiveness?"
+        },
+        {
+          "position": 10,
+          "question": "How has my apology influenced his perception of the finality of our separation?"
+        },
+        {
+          "position": 11,
+          "question": "How has my apology influenced his openness to renewed communication?"
+        },
+        {
+          "position": 12,
+          "question": "How has my apology influenced the long-term trajectory of our connection?"
+        }
+      ]
+    },
+    {
+      "spread": "ES10-trial-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "What is his predominant emotional state?"
+        },
+        {
+          "position": 2,
+          "question": "Does he still experience feelings of romantic love toward me?"
+        },
+        {
+          "position": 3,
+          "question": "What personal affection does he have for me?"
+        },
+        {
+          "position": 4,
+          "question": "What is his emotional attachment to me?"
+        },
+        {
+          "position": 5,
+          "question": "Does he miss my presence in his life?"
+        },
+        {
+          "position": 6,
+          "question": "What attachment does he have to the love and care I provided?"
+        },
+        {
+          "position": 7,
+          "question": "What are his current emotions regarding our separation?"
+        },
+        {
+          "position": 8,
+          "question": "To what extent is he holding onto anger or resentment toward me?"
+        },
+        {
+          "position": 9,
+          "question": "What emotional wounds remain unresolved?"
+        },
+        {
+          "position": 10,
+          "question": "What is his current emotional capacity for a relationship?"
+        }
+      ]
+    },
+    {
+      "spread": "CI08-trial-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "How does he currently feel about my apology?"
+        },
+        {
+          "position": 2,
+          "question": "How does he perceive my sincerity and accountability?"
+        },
+        {
+          "position": 3,
+          "question": "How open is he to forgiving me now?"
+        },
+        {
+          "position": 4,
+          "question": "Does he recognize my continued silence as respect for his boundaries and need for space?"
+        },
+        {
+          "position": 5,
+          "question": "How does my continued silence affect his emotional defenses?"
+        },
+        {
+          "position": 6,
+          "question": "Does he recognize that I am afraid to contact him?"
+        },
+        {
+          "position": 7,
+          "question": "How receptive is he to renewed communication?"
+        },
+        {
+          "position": 8,
+          "question": "What is his inclination to independently initiate communication?"
+        }
+      ]
+    },
+    {
+      "spread": "RT10-trial-v1",
+      "positions": [
+        {
+          "position": 1,
+          "question": "Does he consider our separation permanent?"
+        },
+        {
+          "position": 2,
+          "question": "Is his position on maintaining our separation softening?"
+        },
+        {
+          "position": 3,
+          "question": "Does he want me to remain part of his life?"
+        },
+        {
+          "position": 4,
+          "question": "How open is he to restoring a friendship?"
+        },
+        {
+          "position": 5,
+          "question": "What is his desire for romantic reconciliation?"
+        },
+        {
+          "position": 6,
+          "question": "What is his willingness to actively work toward repairing our relationship?"
+        },
+        {
+          "position": 7,
+          "question": "What is the primary obstacle to reconciliation?"
+        },
+        {
+          "position": 8,
+          "question": "What is the potential for rebuilding mutual trust?"
+        },
+        {
+          "position": 9,
+          "question": "What is his willingness to sustain a relationship through difficulties?"
+        },
+        {
+          "position": 10,
+          "question": "What is the longer-term trajectory of our connection?"
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "definitionBlob": "b1a105f1a376a0291c48fbe7c599547000b4fb38",
+    "registryBlob": "15f687e663478a96793b015e5c922820719a3c73",
+    "matrixBlob": "21690dc3809fa770ad1e6b9c2ebbbc00d953b0da",
+    "benchmarkBlob": "c2cedc01d423d506ebb0b7d7fb24185592ae443c"
+  },
+  "source": "explicit user-requested live production trial"
+}
