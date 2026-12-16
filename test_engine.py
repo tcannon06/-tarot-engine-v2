@@ -37,6 +37,17 @@ class Tests(unittest.TestCase):
         with self.assertRaises(KeyError):register(self.db,self.b)
     def test_missing_scores_not_zero(self):
         self.assertIsNone(metric([{"score":None}])["index"])
+    def test_orphan_intent_never_redrawn(self):
+        raw=canonical({"synthetic":True})
+        with self.db:self.db.execute("INSERT INTO attempts VALUES(?,?,?,?)",("orphan",self.h,raw,digest(raw)))
+        self.assertEqual(status(self.db,"orphan")["state"],"interrupted_or_in_progress")
+        with self.assertRaises(ValueError):capture(self.db,self.h,"orphan")
+    def test_backup_restore(self):
+        s=self.fixture();expected=complete(self.db,"fixture",s)
+        dest=Path(self.tmp.name)/"backup.sqlite";backup(self.db,dest)
+        other=db_open(dest)
+        try:self.assertEqual(verify(other,"fixture"),expected)
+        finally:other.close()
     def test_immutable(self):
         with self.assertRaises(Exception):self.db.execute("DELETE FROM config")
 if __name__=="__main__":unittest.main()

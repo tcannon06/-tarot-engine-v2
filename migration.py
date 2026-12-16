@@ -47,7 +47,12 @@ def reconcile(root,ref="HEAD",db=None):
             if key in seen: dup+=1
             seen.add(key)
         return dup
-    receipt={"commit":commit,"files":len(entries),"masterRows":len(master),"scoreRows":len(scores),"segments":len(batches),"through":manifest["through"],"duplicateMasterIds":duplicates(master,["id"]),"duplicateScorePositions":duplicates(scores,["id","position"]),"status":"legacy_preserved_not_promoted"}
+    # Historical parity is descriptive only; do not discard missing or disputed rows.
+    eligible=[r for r in scores if r.get("eligible") is True and r.get("adjusted") is True]
+    known=[r for r in eligible if type(r.get("score")) is int and -2<=r["score"]<=2]
+    total=sum(r["score"] for r in known)
+    parity={"rows":len(scores),"eligible":len(eligible),"known":len(known),"missing":len(eligible)-len(known),"sum":total,"availableIndex":50*total/len(known) if known else None}
+    receipt={"historicalAvailable":parity,"commit":commit,"files":len(entries),"masterRows":len(master),"scoreRows":len(scores),"segments":len(batches),"through":manifest["through"],"duplicateMasterIds":duplicates(master,["id"]),"duplicateScorePositions":duplicates(scores,["id","position"]),"status":"legacy_preserved_not_promoted"}
     if db is not None:
         with db:
             db.execute("BEGIN IMMEDIATE")

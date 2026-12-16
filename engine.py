@@ -37,6 +37,10 @@ def db_open(path):
     db.execute("PRAGMA synchronous=FULL")
     db.executescript("""
     CREATE TABLE IF NOT EXISTS config(hash TEXT PRIMARY KEY, body BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, config_hash TEXT NOT NULL REFERENCES config(hash), body BLOB NOT NULL, hash TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS failures(id TEXT PRIMARY KEY REFERENCES attempts(id), body BLOB NOT NULL, hash TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS session_index(id TEXT PRIMARY KEY REFERENCES completed(id), dataset TEXT NOT NULL, config_hash TEXT NOT NULL, time TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS session_lookup ON session_index(dataset,config_hash,time);
     CREATE TABLE IF NOT EXISTS captures(id TEXT PRIMARY KEY, config_hash TEXT NOT NULL REFERENCES config(hash), body BLOB NOT NULL, hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS completed(id TEXT PRIMARY KEY REFERENCES captures(id), body BLOB NOT NULL, hash TEXT NOT NULL, metrics BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS scores(batch TEXT NOT NULL REFERENCES completed(id), spread TEXT NOT NULL, position INTEGER NOT NULL, question_key TEXT NOT NULL, theme TEXT, eligible INTEGER NOT NULL, adjusted INTEGER NOT NULL, score INTEGER, PRIMARY KEY(batch,spread,position));
@@ -45,7 +49,7 @@ def db_open(path):
     CREATE TABLE IF NOT EXISTS legacy_rows(snapshot TEXT NOT NULL, kind TEXT NOT NULL, ordinal INTEGER NOT NULL, body BLOB NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(snapshot,kind,ordinal));
     CREATE TABLE IF NOT EXISTS migrations(snapshot TEXT PRIMARY KEY, receipt BLOB NOT NULL);
     """)
-    for table in ("config","captures","completed","scores","corrections","source_files","legacy_rows","migrations"):
+    for table in ("config","attempts","failures","session_index","captures","completed","scores","corrections","source_files","legacy_rows","migrations"):
         for action in ("UPDATE","DELETE"):
             db.execute(f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'append only'); END")
     return db
@@ -88,28 +92,37 @@ def capture(db,h,batch_id):
         require(existing[0]==h and digest(existing[1])==existing[2],"Conflicting capture")
         return json.loads(existing[1])
     b=load_config(db,h)
-    # Reserve a write lock BEFORE randomization. Concurrent retry reads the same capture.
-    db.execute("BEGIN IMMEDIATE")
-    try:
+    # Commit an intent before randomization. An orphan intent cannot be redrawn
+    # automatically: it records an interrupted/unknown execution.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
         existing=db.execute("SELECT config_hash,body,hash FROM captures WHERE id=?",(batch_id,)).fetchone()
         if existing:
             require(existing[0]==h and digest(existing[1])==existing[2],"Conflicting capture")
-            db.commit()
             return json.loads(existing[1])
+        require(not db.execute("SELECT 1 FROM attempts WHERE id=?",(batch_id,)).fetchone(),"Prior attempt exists without completed capture; preserve and investigate, never redraw same ID")
+        intent=canonical({"id":batch_id,"configHash":h,"time":now(),"protocol":PROTOCOL,"questions":[s["positions"] for s in b["spreads"]]})
+        db.execute("INSERT INTO attempts VALUES(?,?,?,?)",(batch_id,h,intent,digest(intent)))
+    start=now(); results=[]
+    code=Path(__file__).read_text()
+    try:
         rng=secrets.SystemRandom()
-        start=now()
-        results=[]
         for s in b["spreads"]:
             cards=rng.sample(DECK,len(s["positions"]))
             results.append({"spread":s["spread"],"readingId":str(uuid.uuid4()),"deckSession":str(uuid.uuid4()),"cards":[[c,"R" if rng.getrandbits(1) else "U"] for c in cards]})
         trace={"id":batch_id,"start":start,"end":now(),"protocol":PROTOCOL,"failed":False,"cardCount":sum(len(s["cards"]) for s in results),"results":results}
-        body={"schema":2,"configHash":h,"trace":trace,"executionOutput":canonical(trace).decode(),"pythonCode":Path(__file__).read_text(),"verification":"runtime-generated; independent trace audit not asserted"}
+        validate_trace(b,trace,batch_id)
+        body={"schema":2,"configHash":h,"trace":trace,"executionOutput":canonical(trace).decode(),"pythonCode":code,"verification":"runtime-generated; independent trace audit not asserted"}
         raw=canonical(body)
-        db.execute("INSERT INTO captures VALUES(?,?,?,?)",(batch_id,h,raw,digest(raw)))
-        db.commit()
+        with db:
+            db.execute("INSERT INTO captures VALUES(?,?,?,?)",(batch_id,h,raw,digest(raw)))
         return body
-    except BaseException:
-        db.rollback()
+    except BaseException as error:
+        if db.execute("SELECT 1 FROM captures WHERE id=?",(batch_id,)).fetchone(): raise
+        failed={"id":batch_id,"start":start,"end":now(),"failed":True,"results":results,"error":repr(error)}
+        raw=canonical({"trace":failed,"executionOutput":canonical(failed).decode(),"pythonCode":code})
+        with db:
+            db.execute("INSERT INTO failures VALUES(?,?,?)",(batch_id,raw,digest(raw)))
         raise
 
 def validate_trace(bundle,trace,batch_id):
@@ -172,6 +185,7 @@ def complete(db,batch_id,submission):
             require(existing[0]==sha,"Conflicting completion; append correction instead")
         else:
             db.execute("INSERT INTO completed VALUES(?,?,?,?)",(batch_id,raw,sha,canonical(m)))
+            db.execute("INSERT INTO session_index VALUES(?,?,?,?)",(batch_id,b["dataset"],c[0],t["start"]))
             db.executemany("INSERT INTO scores VALUES(?,?,?,?,?,?,?,?)",[(batch_id,r["spread"],r["position"],r["questionKey"],r["theme"],r["eligible"],r["adjusted"],r["score"]) for r in rows])
     return verify(db,batch_id)
 def verify(db,batch_id):
@@ -195,13 +209,32 @@ def invalidate(db,batch_id,reason):
 def report(db,dataset,config_hash,view="adjusted"):
     require(view in ("full","adjusted"),"Unknown view")
     result=[]
-    for body,metric_blob in db.execute("SELECT completed.body,completed.metrics FROM completed JOIN captures USING(id) WHERE config_hash=? AND NOT EXISTS(SELECT 1 FROM corrections WHERE batch=completed.id AND kind='invalidate')",(config_hash,)):
-        a=json.loads(body)
-        if a["dataset"]==dataset:
-            result.append({"id":a["id"],"time":a["capture"]["trace"]["start"],**json.loads(metric_blob)[view]})
+    for batch,time,metric_blob in db.execute("SELECT s.id,s.time,c.metrics FROM session_index s JOIN completed c ON c.id=s.id WHERE s.config_hash=? AND s.dataset=? AND NOT EXISTS(SELECT 1 FROM corrections WHERE batch=s.id AND kind='invalidate')",(config_hash,dataset)):
+        result.append({"id":batch,"time":time,**json.loads(metric_blob)[view]})
     result.sort(key=lambda r:timestamp(r["time"]))
     days=defaultdict(list)
     for r in result: days[r["time"][:10]].append(r)
     fields=("positionWeighted","equalSpreadWeighted","themeBalanced")
     daily=[{"date":d,"sessions":len(rs),**{f:mean([r[f] for r in rs]) for f in fields}} for d,rs in sorted(days.items())]
     return {"dataset":dataset,"configHash":config_hash,"view":view,"sessions":result,"daily":daily,"equalSession":{f:mean([r[f] for r in result]) for f in fields},"equalDay":{f:mean([r[f] for r in daily]) for f in fields}}
+
+def status(db,batch_id):
+    for table,state in (("completed","completed"),("captures","captured"),("failures","failed"),("attempts","interrupted_or_in_progress")):
+        row=db.execute(f"SELECT hash FROM {table} WHERE id=?",(batch_id,)).fetchone()
+        if row:
+            invalid=bool(db.execute("SELECT 1 FROM corrections WHERE batch=? AND kind='invalidate'",(batch_id,)).fetchone()) if table in ("completed","captures") else False
+            return {"id":batch_id,"state":state,"sha256":row[0],"invalidated":invalid}
+    return {"id":batch_id,"state":"unknown"}
+
+def backup(db,path):
+    dest=Path(path).resolve()
+    require(not dest.is_relative_to(Path(__file__).resolve().parent),"Backup must be outside source checkout")
+    require(not dest.exists(),"Backup already exists")
+    fd=__import__("os").open(dest,__import__("os").O_CREAT|__import__("os").O_EXCL|__import__("os").O_WRONLY,0o600)
+    __import__("os").close(fd)
+    target=sqlite3.connect(dest)
+    try:
+        db.backup(target)
+        require(target.execute("PRAGMA integrity_check").fetchone()[0]=="ok","Backup integrity check failed")
+    finally: target.close()
+    return {"path":str(dest),"sha256":digest(dest.read_bytes()),"bytes":dest.stat().st_size}
