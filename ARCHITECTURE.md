@@ -19,3 +19,6 @@ Each primary batch gets a fresh SystemRandom deck per spread and independent ori
 ## Current scope
 
 Node direct API, Python reference runtime, and initial Git legacy snapshot importer. No hosting/API deployment, no migration execution, no actual historical data in the public repo. No claim of complete standard workflow parity. Remaining gates: exact canonical scoring/baseline verification, original-source deduplication and corrections, hard-crash reconciliation, clarifier failure recovery, mirror and paired spread adapters, authenticated endpoint and durable remote receipts, historical report promotion and parity, backup restore test.
+
+## Reporting parity extensions
+The report adapter uses stored metrics for pooled daily and running waves, theme waves, pooled heatmap totals, date ranges, explicit offset-aware event splits, equal session and day views. Historical benchmark values are private pinned configuration, not new scoring rules. Exact historical baseline and any adjusted-relative score display need parity validation before release. Presentation preserves exact questions, full interpretations and alternatives, R-only orientation notation and paired daily communication. Canonical paired layout is four independent seven-position weekly spreads, not two fourteen-position decks.

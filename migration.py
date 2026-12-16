@@ -90,5 +90,15 @@ def compact_bundle(definition,registry,matrix,dataset):
         require(key not in lookup,"Duplicate matrix question key")
         lookup[key]=matrix["scores"][i*156:(i+1)*156]
     bundle={"version":definition["id"],"matrixVersion":matrix["matrixVersion"],"productionApproved":matrix["productionApproved"],"dataset":dataset,"standard105":len(definition["spreads"])==11,"spreads":definition["spreads"],"matrix":lookup}
+    if any("originalQuestion" in p for s in definition["spreads"] for p in s["positions"]):
+        import copy
+        bundle["spreads"]=copy.deepcopy(definition["spreads"])
+        bundle["mirror"]=True
+        bundle["matrix"]={}
+        for s in bundle["spreads"]:
+            for p in s["positions"]:
+                p["adjusted"]=p["eligible"] and (not s["spread"].startswith("HHS09") or p["position"] in (3,6,9))
+                if p["eligible"]:
+                    bundle["matrix"][qkey(p)]=lookup[qkey({"question":p["originalQuestion"],"target":p["target"]})]
     validate_bundle(bundle)
     return bundle

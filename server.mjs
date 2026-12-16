@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {timingSafeEqual,createHash} from 'node:crypto';
 import * as e from './runtime.mjs';
+import {readingPresentation,aggregateReport} from './reporting.mjs';
 const token=process.env.TAROT_API_TOKEN,dbPath=process.env.TAROT_DB_PATH;
 if(!token||token.length<32||!dbPath)throw Error("Private token (32+ chars) and DB path required");
 const db=e.open(dbPath);
@@ -16,6 +17,8 @@ const routes={
  "/v2/recover":b=>e.recover(db,b.id,b.kind),
  "/v2/status":b=>e.status(db,b.id),
  "/v2/report":b=>e.report(db,b.dataset,b.configHash,b.view),
+ "/v2/report/range":b=>aggregateReport(e.report(db,b.dataset,b.configHash,b.view),b.options??{}),
+ "/v2/presentation":b=>readingPresentation(e.recover(db,b.id,"completed").body),
  "/v2/correction":b=>e.correction(db,b.id,b.batch,b.reason),
  "/v2/clarifier/intent":b=>e.clarifierIntent(db,b.id,b.parent,b.spread,b.position,b.question),
  "/v2/clarifier/capture":b=>e.clarifierCapture(db,b.id,b.payload),
