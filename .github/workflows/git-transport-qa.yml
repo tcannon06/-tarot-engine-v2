@@ -1,0 +1,48 @@
+name: Durable Git transport rehearsal
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'qa/transport-requests/**'
+      - '.github/workflows/git-transport-qa.yml'
+permissions:
+  contents: write
+concurrency:
+  group: git-transport-qa
+  cancel-in-progress: false
+jobs:
+  durable-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Complete and independently replay fixture
+        run: |
+          set -euo pipefail
+          for request in qa/transport-requests/*.json; do
+            node git-transport-qa.mjs "$request"
+            node git-transport-qa.mjs "$request"
+          done
+      - name: Commit immutable QA archives
+        run: |
+          set -euo pipefail
+          git add -- qa/transport-archives/
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Archive verified synthetic Git transport rehearsal"
+            git push origin HEAD:main
+          fi
+      - name: Verify durable remote bytes
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          for archive in qa/transport-archives/*.json; do
+            git show "origin/main:$archive" | cmp "$archive" -
+          done
+          echo "Verified remote archive bytes; synthetic only."
