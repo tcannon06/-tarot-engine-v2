@@ -124,3 +124,18 @@ def compact_bundle(definition,registry,matrix,dataset):
                     bundle["matrix"][qkey(p)]=lookup[qkey({"question":p["originalQuestion"],"target":p["target"]})]
     validate_bundle(bundle)
     return bundle
+
+def attach_benchmark(bundle,benchmark_raw,matrix_source_blob):
+    """Import, never replace, a private archived simulation benchmark."""
+    benchmark=json.loads(benchmark_raw)
+    require(benchmark.get("synthetic") is True and benchmark.get("historicalLedgerEligible") is False,"Only synthetic benchmark accepted")
+    require(benchmark["sourceMatrix"]["blob"]==matrix_source_blob,"Benchmark matrix mismatch")
+    require(benchmark["columns"][0]=="mean","Benchmark column mismatch")
+    require(not bundle.get("mirror") and bundle.get("standard105"),"Benchmark applies to the matching standard definition only")
+    counts={}
+    for s in bundle["spreads"]:
+        for p in s["positions"]:
+            if p["adjusted"]:counts[p["theme"]]=counts.get(p["theme"],0)+1
+    require(counts==dict(zip(benchmark["themeOrder"],benchmark["themeCounts"])),"Benchmark theme scope mismatch")
+    b={**bundle,"benchmark":{"version":"archived-synthetic-benchmark","sourceHash":digest(benchmark_raw),"matrixSourceBlob":matrix_source_blob,"sessions":benchmark["batches"],"seed":benchmark["seed"],"positionWeighted":benchmark["results"]["weighted"][0],"themeBalanced":benchmark["results"]["balanced"][0],"themes":{t:benchmark["results"][t][0] for t in benchmark["themeOrder"]},"method":benchmark["method"]}}
+    return b
