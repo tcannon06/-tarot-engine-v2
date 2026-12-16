@@ -15,7 +15,7 @@ const intentPath='production/registrations/'+id+'.json',capturePath='production/
 const intent=read(intentPath),payload=read(capturePath);assert.equal(intent.id,id);assert.equal(payload.trace.id,id);assert.equal(intent.historicalLedgerEligible,true);assert.equal(intent.protocol,e.PROTOCOL);
 assert.equal(intent.configuration,'production/config/TRACK105-v1.json');const bundle=read(intent.configuration);assert.deepEqual(intent.provenance,bundle.provenance);assert.equal(bundle.testing,undefined);
 assert.deepEqual(intent.spreads,bundle.spreads.map(s=>({spread:s.spread,positions:s.positions.map(p=>({position:p.position,question:p.question}))})));
-assert.equal(sub.executionSha256,sha(capturePath));assert.equal(sub.registrationSha256,sha(intentPath));
+const gitBlob=p=>{const b=readFileSync(p);return createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex')};assert.equal(sub.executionBlob,gitBlob(capturePath));assert.equal(sub.registrationBlob,gitBlob(intentPath));
 const folder=mkdtempSync(join(tmpdir(),'tarot-production-'));let db;
 try{
  db=e.open(join(folder,'live.sqlite'));const configHash=e.register(db,bundle).configHash;e.intent(db,id,configHash);e.capture(db,id,payload);

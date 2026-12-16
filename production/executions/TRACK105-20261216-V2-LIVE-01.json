@@ -1,0 +1,511 @@
+{
+  "trace": {
+    "id": "TRACK105-20261216-V2-LIVE-01",
+    "protocol": "RWS78; secrets.SystemRandom; separate fresh deck per spread; without replacement; independent 50/50 orientations",
+    "start": "2026-12-16T15:41:48.360893-08:00",
+    "results": [
+      {
+        "spread": "RS13-v2",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-RS13-v2",
+        "deckSession": "cd18254c-d668-488e-b9c2-7fa067a37c6c",
+        "cards": [
+          [
+            "Knight of Cups",
+            "R"
+          ],
+          [
+            "Five of Wands",
+            "U"
+          ],
+          [
+            "Four of Pentacles",
+            "R"
+          ],
+          [
+            "Six of Pentacles",
+            "U"
+          ],
+          [
+            "Seven of Cups",
+            "U"
+          ],
+          [
+            "Knight of Wands",
+            "U"
+          ],
+          [
+            "Three of Cups",
+            "U"
+          ],
+          [
+            "Eight of Swords",
+            "U"
+          ],
+          [
+            "Ten of Cups",
+            "U"
+          ],
+          [
+            "Page of Cups",
+            "U"
+          ],
+          [
+            "Hermit",
+            "R"
+          ],
+          [
+            "Nine of Cups",
+            "U"
+          ],
+          [
+            "Tower",
+            "R"
+          ]
+        ]
+      },
+      {
+        "spread": "RS18-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-RS18-v1",
+        "deckSession": "b68c2da4-47dc-4383-b221-63385b4bc9bc",
+        "cards": [
+          [
+            "Seven of Swords",
+            "U"
+          ],
+          [
+            "Two of Cups",
+            "R"
+          ],
+          [
+            "Three of Pentacles",
+            "U"
+          ],
+          [
+            "Wheel of Fortune",
+            "U"
+          ],
+          [
+            "King of Pentacles",
+            "U"
+          ],
+          [
+            "Death",
+            "R"
+          ],
+          [
+            "Ace of Cups",
+            "R"
+          ],
+          [
+            "Four of Cups",
+            "U"
+          ],
+          [
+            "Sun",
+            "U"
+          ],
+          [
+            "Hierophant",
+            "U"
+          ],
+          [
+            "Seven of Pentacles",
+            "R"
+          ],
+          [
+            "Three of Wands",
+            "R"
+          ],
+          [
+            "Five of Cups",
+            "U"
+          ],
+          [
+            "Five of Pentacles",
+            "U"
+          ],
+          [
+            "Empress",
+            "U"
+          ],
+          [
+            "Ace of Swords",
+            "U"
+          ],
+          [
+            "Six of Wands",
+            "U"
+          ],
+          [
+            "Four of Pentacles",
+            "U"
+          ]
+        ]
+      },
+      {
+        "spread": "FS06-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-FS06-v1",
+        "deckSession": "7f3630e0-e324-4c58-bb21-ed30381d2b08",
+        "cards": [
+          [
+            "Ace of Wands",
+            "R"
+          ],
+          [
+            "Two of Swords",
+            "U"
+          ],
+          [
+            "Three of Swords",
+            "R"
+          ],
+          [
+            "Knight of Pentacles",
+            "U"
+          ],
+          [
+            "Knight of Cups",
+            "U"
+          ],
+          [
+            "Justice",
+            "R"
+          ]
+        ]
+      },
+      {
+        "spread": "RTS06-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-RTS06-v1",
+        "deckSession": "1cb4661b-2807-47fa-b215-872272b837fb",
+        "cards": [
+          [
+            "Three of Cups",
+            "R"
+          ],
+          [
+            "Queen of Pentacles",
+            "U"
+          ],
+          [
+            "Page of Wands",
+            "U"
+          ],
+          [
+            "Six of Cups",
+            "U"
+          ],
+          [
+            "Knight of Pentacles",
+            "U"
+          ],
+          [
+            "Hierophant",
+            "R"
+          ]
+        ]
+      },
+      {
+        "spread": "BU06-v2",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-BU06-v2",
+        "deckSession": "e9f3d459-203d-4519-bef3-d18f08186288",
+        "cards": [
+          [
+            "Queen of Pentacles",
+            "U"
+          ],
+          [
+            "Three of Cups",
+            "R"
+          ],
+          [
+            "Ten of Cups",
+            "R"
+          ],
+          [
+            "Eight of Swords",
+            "R"
+          ],
+          [
+            "Two of Swords",
+            "R"
+          ],
+          [
+            "Emperor",
+            "U"
+          ]
+        ]
+      },
+      {
+        "spread": "HHS09-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-HHS09-v1",
+        "deckSession": "9c280323-98a9-4592-826e-f8a70f4f88a1",
+        "cards": [
+          [
+            "Ten of Wands",
+            "U"
+          ],
+          [
+            "Knight of Wands",
+            "U"
+          ],
+          [
+            "Magician",
+            "R"
+          ],
+          [
+            "Ten of Cups",
+            "R"
+          ],
+          [
+            "Chariot",
+            "U"
+          ],
+          [
+            "Six of Pentacles",
+            "R"
+          ],
+          [
+            "King of Cups",
+            "U"
+          ],
+          [
+            "Empress",
+            "U"
+          ],
+          [
+            "Ace of Cups",
+            "U"
+          ]
+        ]
+      },
+      {
+        "spread": "LOVE07-current-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-LOVE07-current-v1",
+        "deckSession": "ac2eff4f-f3cb-4826-af9e-1731e429b622",
+        "cards": [
+          [
+            "Five of Pentacles",
+            "U"
+          ],
+          [
+            "Magician",
+            "R"
+          ],
+          [
+            "Six of Wands",
+            "U"
+          ],
+          [
+            "Six of Swords",
+            "R"
+          ],
+          [
+            "Four of Cups",
+            "R"
+          ],
+          [
+            "Knight of Swords",
+            "U"
+          ],
+          [
+            "Page of Pentacles",
+            "R"
+          ]
+        ]
+      },
+      {
+        "spread": "ACS12",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-ACS12",
+        "deckSession": "e9d0547a-117d-4156-a453-1f7915834c5b",
+        "cards": [
+          [
+            "Nine of Wands",
+            "R"
+          ],
+          [
+            "Two of Cups",
+            "U"
+          ],
+          [
+            "Queen of Wands",
+            "U"
+          ],
+          [
+            "High Priestess",
+            "R"
+          ],
+          [
+            "Justice",
+            "U"
+          ],
+          [
+            "Page of Pentacles",
+            "R"
+          ],
+          [
+            "Nine of Swords",
+            "R"
+          ],
+          [
+            "Four of Pentacles",
+            "R"
+          ],
+          [
+            "Eight of Swords",
+            "U"
+          ],
+          [
+            "Four of Cups",
+            "R"
+          ],
+          [
+            "Queen of Swords",
+            "U"
+          ],
+          [
+            "Seven of Wands",
+            "R"
+          ]
+        ]
+      },
+      {
+        "spread": "ES10-trial-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-ES10-trial-v1",
+        "deckSession": "cbb27b03-5a66-4dc0-a98a-6997e15f84dc",
+        "cards": [
+          [
+            "Two of Pentacles",
+            "U"
+          ],
+          [
+            "Seven of Pentacles",
+            "U"
+          ],
+          [
+            "Two of Cups",
+            "R"
+          ],
+          [
+            "Wheel of Fortune",
+            "R"
+          ],
+          [
+            "Ten of Swords",
+            "R"
+          ],
+          [
+            "Chariot",
+            "U"
+          ],
+          [
+            "Nine of Swords",
+            "R"
+          ],
+          [
+            "Page of Swords",
+            "U"
+          ],
+          [
+            "Nine of Cups",
+            "U"
+          ],
+          [
+            "Queen of Swords",
+            "U"
+          ]
+        ]
+      },
+      {
+        "spread": "CI08-trial-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-CI08-trial-v1",
+        "deckSession": "7b0c24c0-7201-414a-96d4-ad734b18488a",
+        "cards": [
+          [
+            "High Priestess",
+            "R"
+          ],
+          [
+            "Knight of Cups",
+            "U"
+          ],
+          [
+            "Knight of Swords",
+            "R"
+          ],
+          [
+            "Four of Pentacles",
+            "U"
+          ],
+          [
+            "Three of Cups",
+            "U"
+          ],
+          [
+            "Ten of Swords",
+            "R"
+          ],
+          [
+            "Hermit",
+            "R"
+          ],
+          [
+            "Sun",
+            "R"
+          ]
+        ]
+      },
+      {
+        "spread": "RT10-trial-v1",
+        "readingId": "TRACK105-20261216-V2-LIVE-01-RT10-trial-v1",
+        "deckSession": "f060a3e6-dc01-45e1-b4df-2bed136e06ee",
+        "cards": [
+          [
+            "Two of Cups",
+            "U"
+          ],
+          [
+            "Seven of Cups",
+            "R"
+          ],
+          [
+            "Ace of Pentacles",
+            "U"
+          ],
+          [
+            "Lovers",
+            "U"
+          ],
+          [
+            "Two of Pentacles",
+            "U"
+          ],
+          [
+            "Chariot",
+            "U"
+          ],
+          [
+            "World",
+            "U"
+          ],
+          [
+            "Knight of Swords",
+            "U"
+          ],
+          [
+            "Two of Wands",
+            "U"
+          ],
+          [
+            "Five of Pentacles",
+            "U"
+          ]
+        ]
+      }
+    ],
+    "cardCount": 105,
+    "failed": false,
+    "end": "2026-12-16T15:41:48.365207-08:00"
+  },
+  "pythonCode": "import secrets, uuid, json\nfrom datetime import datetime\nfrom zoneinfo import ZoneInfo\nrng = secrets.SystemRandom()\ndeck = \"Fool,Magician,High Priestess,Empress,Emperor,Hierophant,Lovers,Chariot,Strength,Hermit,Wheel of Fortune,Justice,Hanged Man,Death,Temperance,Devil,Tower,Star,Moon,Sun,Judgment,World\".split(\",\") + [r+\" of \"+s for s in (\"Wands\",\"Cups\",\"Swords\",\"Pentacles\") for r in \"Ace Two Three Four Five Six Seven Eight Nine Ten Page Knight Queen King\".split()]\nspreads = [(\"RS13-v2\",13),(\"RS18-v1\",18),(\"FS06-v1\",6),(\"RTS06-v1\",6),(\"BU06-v2\",6),(\"HHS09-v1\",9),(\"LOVE07-current-v1\",7),(\"ACS12\",12),(\"ES10-trial-v1\",10),(\"CI08-trial-v1\",8),(\"RT10-trial-v1\",10)]\nassert len(deck)==len(set(deck))==78 and sum(n for _,n in spreads)==105\ntrace = {\"id\":\"TRACK105-20261216-V2-LIVE-01\",\"protocol\":\"RWS78; secrets.SystemRandom; separate fresh deck per spread; without replacement; independent 50/50 orientations\",\"start\":datetime.now(ZoneInfo(\"America/Los_Angeles\")).isoformat(),\"results\":[]}\ntry:\n    for spread,n in spreads:\n        cards=rng.sample(deck,n)\n        trace[\"results\"].append({\"spread\":spread,\"readingId\":trace[\"id\"]+\"-\"+spread,\"deckSession\":str(uuid.uuid4()),\"cards\":[[c,\"R\" if rng.getrandbits(1) else \"U\"] for c in cards]})\n    trace.update(cardCount=sum(len(s[\"cards\"]) for s in trace[\"results\"]),failed=False)\nexcept BaseException as exc:\n    trace.update(failed=True,error=repr(exc))\ntrace[\"end\"]=datetime.now(ZoneInfo(\"America/Los_Angeles\")).isoformat()\noutput=json.dumps(trace,separators=(\",\",\":\"),ensure_ascii=False)\nprint(output)\n",
+  "executionOutput": "{\"id\":\"TRACK105-20261216-V2-LIVE-01\",\"protocol\":\"RWS78; secrets.SystemRandom; separate fresh deck per spread; without replacement; independent 50/50 orientations\",\"start\":\"2026-12-16T15:41:48.360893-08:00\",\"results\":[{\"spread\":\"RS13-v2\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-RS13-v2\",\"deckSession\":\"cd18254c-d668-488e-b9c2-7fa067a37c6c\",\"cards\":[[\"Knight of Cups\",\"R\"],[\"Five of Wands\",\"U\"],[\"Four of Pentacles\",\"R\"],[\"Six of Pentacles\",\"U\"],[\"Seven of Cups\",\"U\"],[\"Knight of Wands\",\"U\"],[\"Three of Cups\",\"U\"],[\"Eight of Swords\",\"U\"],[\"Ten of Cups\",\"U\"],[\"Page of Cups\",\"U\"],[\"Hermit\",\"R\"],[\"Nine of Cups\",\"U\"],[\"Tower\",\"R\"]]},{\"spread\":\"RS18-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-RS18-v1\",\"deckSession\":\"b68c2da4-47dc-4383-b221-63385b4bc9bc\",\"cards\":[[\"Seven of Swords\",\"U\"],[\"Two of Cups\",\"R\"],[\"Three of Pentacles\",\"U\"],[\"Wheel of Fortune\",\"U\"],[\"King of Pentacles\",\"U\"],[\"Death\",\"R\"],[\"Ace of Cups\",\"R\"],[\"Four of Cups\",\"U\"],[\"Sun\",\"U\"],[\"Hierophant\",\"U\"],[\"Seven of Pentacles\",\"R\"],[\"Three of Wands\",\"R\"],[\"Five of Cups\",\"U\"],[\"Five of Pentacles\",\"U\"],[\"Empress\",\"U\"],[\"Ace of Swords\",\"U\"],[\"Six of Wands\",\"U\"],[\"Four of Pentacles\",\"U\"]]},{\"spread\":\"FS06-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-FS06-v1\",\"deckSession\":\"7f3630e0-e324-4c58-bb21-ed30381d2b08\",\"cards\":[[\"Ace of Wands\",\"R\"],[\"Two of Swords\",\"U\"],[\"Three of Swords\",\"R\"],[\"Knight of Pentacles\",\"U\"],[\"Knight of Cups\",\"U\"],[\"Justice\",\"R\"]]},{\"spread\":\"RTS06-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-RTS06-v1\",\"deckSession\":\"1cb4661b-2807-47fa-b215-872272b837fb\",\"cards\":[[\"Three of Cups\",\"R\"],[\"Queen of Pentacles\",\"U\"],[\"Page of Wands\",\"U\"],[\"Six of Cups\",\"U\"],[\"Knight of Pentacles\",\"U\"],[\"Hierophant\",\"R\"]]},{\"spread\":\"BU06-v2\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-BU06-v2\",\"deckSession\":\"e9f3d459-203d-4519-bef3-d18f08186288\",\"cards\":[[\"Queen of Pentacles\",\"U\"],[\"Three of Cups\",\"R\"],[\"Ten of Cups\",\"R\"],[\"Eight of Swords\",\"R\"],[\"Two of Swords\",\"R\"],[\"Emperor\",\"U\"]]},{\"spread\":\"HHS09-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-HHS09-v1\",\"deckSession\":\"9c280323-98a9-4592-826e-f8a70f4f88a1\",\"cards\":[[\"Ten of Wands\",\"U\"],[\"Knight of Wands\",\"U\"],[\"Magician\",\"R\"],[\"Ten of Cups\",\"R\"],[\"Chariot\",\"U\"],[\"Six of Pentacles\",\"R\"],[\"King of Cups\",\"U\"],[\"Empress\",\"U\"],[\"Ace of Cups\",\"U\"]]},{\"spread\":\"LOVE07-current-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-LOVE07-current-v1\",\"deckSession\":\"ac2eff4f-f3cb-4826-af9e-1731e429b622\",\"cards\":[[\"Five of Pentacles\",\"U\"],[\"Magician\",\"R\"],[\"Six of Wands\",\"U\"],[\"Six of Swords\",\"R\"],[\"Four of Cups\",\"R\"],[\"Knight of Swords\",\"U\"],[\"Page of Pentacles\",\"R\"]]},{\"spread\":\"ACS12\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-ACS12\",\"deckSession\":\"e9d0547a-117d-4156-a453-1f7915834c5b\",\"cards\":[[\"Nine of Wands\",\"R\"],[\"Two of Cups\",\"U\"],[\"Queen of Wands\",\"U\"],[\"High Priestess\",\"R\"],[\"Justice\",\"U\"],[\"Page of Pentacles\",\"R\"],[\"Nine of Swords\",\"R\"],[\"Four of Pentacles\",\"R\"],[\"Eight of Swords\",\"U\"],[\"Four of Cups\",\"R\"],[\"Queen of Swords\",\"U\"],[\"Seven of Wands\",\"R\"]]},{\"spread\":\"ES10-trial-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-ES10-trial-v1\",\"deckSession\":\"cbb27b03-5a66-4dc0-a98a-6997e15f84dc\",\"cards\":[[\"Two of Pentacles\",\"U\"],[\"Seven of Pentacles\",\"U\"],[\"Two of Cups\",\"R\"],[\"Wheel of Fortune\",\"R\"],[\"Ten of Swords\",\"R\"],[\"Chariot\",\"U\"],[\"Nine of Swords\",\"R\"],[\"Page of Swords\",\"U\"],[\"Nine of Cups\",\"U\"],[\"Queen of Swords\",\"U\"]]},{\"spread\":\"CI08-trial-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-CI08-trial-v1\",\"deckSession\":\"7b0c24c0-7201-414a-96d4-ad734b18488a\",\"cards\":[[\"High Priestess\",\"R\"],[\"Knight of Cups\",\"U\"],[\"Knight of Swords\",\"R\"],[\"Four of Pentacles\",\"U\"],[\"Three of Cups\",\"U\"],[\"Ten of Swords\",\"R\"],[\"Hermit\",\"R\"],[\"Sun\",\"R\"]]},{\"spread\":\"RT10-trial-v1\",\"readingId\":\"TRACK105-20261216-V2-LIVE-01-RT10-trial-v1\",\"deckSession\":\"f060a3e6-dc01-45e1-b4df-2bed136e06ee\",\"cards\":[[\"Two of Cups\",\"U\"],[\"Seven of Cups\",\"R\"],[\"Ace of Pentacles\",\"U\"],[\"Lovers\",\"U\"],[\"Two of Pentacles\",\"U\"],[\"Chariot\",\"U\"],[\"World\",\"U\"],[\"Knight of Swords\",\"U\"],[\"Two of Wands\",\"U\"],[\"Five of Pentacles\",\"U\"]]}],\"cardCount\":105,\"failed\":false,\"end\":\"2026-12-16T15:41:48.365207-08:00\"}"
+}
