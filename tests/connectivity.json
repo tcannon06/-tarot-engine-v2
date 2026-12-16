@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "test": "connector-write-readback",
+  "fixture": "synthetic-only",
+  "nonce": "20261216-v2-connectivity-01"
+}
