@@ -1,3 +1,3 @@
 # Tarot Engine V2
 
-Code-only transactional tarot runtime. No real readings, credentials or private configuration belong here. See [architecture and cutover contract](ARCHITECTURE.md). Python 3.11+, no third-party runtime dependencies. Run synthetic tests with `python -m unittest -v`. Initial development foundation, not production-ready.
+Public code only. Node.js 22 direct private runtime with SQLite; Python reference, draw protocol and offline migration tools. No private records or configuration in Git. See [architecture](ARCHITECTURE.md) and [deployment contract](DEPLOYMENT.md). Synthetic tests: `npm test` and `python -m unittest -v`. Development candidate, not yet cut over.
