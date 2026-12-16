@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import * as e from './runtime.mjs';
+import * as e from '../runtime.mjs';
 function fixture(){
  const dir=mkdtempSync(join(tmpdir(),"tarot-v2-")),db=e.open(join(dir,"db.sqlite"));
  const q={position:1,question:"Synthetic question",target:"Synthetic target",theme:"T",eligible:true,adjusted:true};
