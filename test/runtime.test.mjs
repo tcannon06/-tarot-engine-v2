@@ -26,3 +26,18 @@ test("bad narrative does not remove capture or partially complete",()=>{const f=
 test("clarifier uses original remaining deck, separate from primary",()=>{const f=fixture();try{e.intent(f.db,"b",f.h);e.capture(f.db,"b",f.payload);const i=e.clarifierIntent(f.db,"c","b","S",1,"Synthetic clarification");assert.equal(i.remaining.length,77);assert(!i.remaining.includes("Fool"));assert.throws(()=>e.clarifierIntent(f.db,"c2","b","S",1,"Another"));const trace={id:"c",parent:"b",spread:"S",position:1,deckSession:"d",protocol:e.PROTOCOL,failed:false,start:"2026-01-01T12:01:00-08:00",end:"2026-01-01T12:01:01-08:00",card:"Magician",orientation:"R"};
  e.clarifierCapture(f.db,"c",{trace,executionOutput:JSON.stringify(trace),pythonCode:"synthetic"});e.clarifierComplete(f.db,"c","Synthetic","Synthetic alternative","Synthetic");assert.equal(e.clarifierIntent(f.db,"c2","b","S",1,"Another").remaining.length,76);assert.equal(f.db.prepare("SELECT count(*) AS n FROM v2_scores").get().n,0);
  }finally{f.close()}});
+
+test("105 synthetic positions preserve full narratives, 89 full and 83 adjusted",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"tarot-v2-")),db=e.open(join(dir,"db.sqlite"));
+ try{
+ const counts=[13,18,6,6,6,9,7,12,10,8,10],matrix={};let ordinal=0;
+ const spreads=counts.map((n,k)=>({spread:"S"+k,positions:Array.from({length:n},(_,p)=>{
+ const idx=ordinal++,q={position:p+1,question:"Synthetic question "+idx,target:"Synthetic target "+idx,theme:"T"+(idx%8),eligible:idx<89,adjusted:idx<83};if(q.eligible)matrix[JSON.stringify([q.question,q.target])]=Array.from({length:156},(_,i)=>(i+idx)%5-2);return q})}));
+ const b={version:"synthetic-105",matrixVersion:"synthetic",productionApproved:false,dataset:"synthetic",standard105:true,spreads,matrix};
+ const h=e.register(db,b).configHash;e.intent(db,"batch",h);
+ const trace={id:"batch",protocol:e.PROTOCOL,start:"2026-01-01T23:59:00-08:00",end:"2026-01-02T00:00:00-08:00",failed:false,cardCount:105,results:spreads.map((s,k)=>({spread:s.spread,readingId:"R"+k,deckSession:"D"+k,cards:s.positions.map((_,i)=>[e.DECK[(i+k)%78],i%2?"R":"U"])}))};
+ e.capture(db,"batch",{trace,executionOutput:JSON.stringify(trace),pythonCode:"synthetic fixture"});
+ const sub={summary:"Synthetic overall",spreads:spreads.map((s,k)=>({spread:s.spread,summary:"Synthetic spread",positions:s.positions.map((q,i)=>({position:q.position,question:q.question,card:trace.results[k].cards[i][0],orientation:trace.results[k].cards[i][1],interpretation:"Synthetic detailed interpretation",alternatives:"Synthetic alternatives"}))}))};
+ const r=e.complete(db,"batch",sub);assert.equal(r.cards,105);assert.equal(r.metrics.full.eligible,89);assert.equal(r.metrics.adjusted.eligible,83);assert.equal(e.recover(db,"batch","completed").body.records.length,11);assert.deepEqual(e.verify(db,"batch"),r);assert.equal(e.report(db,"synthetic",h).daily[0].date,"2026-01-01");
+ }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+});

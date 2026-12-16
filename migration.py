@@ -52,6 +52,13 @@ def reconcile(root,ref="HEAD",db=None):
     known=[r for r in eligible if type(r.get("score")) is int and -2<=r["score"]<=2]
     total=sum(r["score"] for r in known)
     parity={"rows":len(scores),"eligible":len(eligible),"known":len(known),"missing":len(eligible)-len(known),"sum":total,"availableIndex":50*total/len(known) if known else None}
+    # If the historical report exists, compare the published count, sum and index.
+    pointer_path="reports/latest-cumulative.json"
+    if pointer_path in entries:
+        pointer=json.loads(read(pointer_path)); checkpoint=json.loads(read(pointer["path"],pointer["blob"]))
+        expected=checkpoint.get("total",{})
+        parity["checkpoint"]={"path":pointer["path"],"rows":expected.get("rows"),"n":expected.get("n"),"sum":expected.get("sum"),"index":expected.get("index")}
+        parity["checkpointMatches"]=(parity["rows"]==expected.get("rows") and parity["known"]==expected.get("n") and parity["sum"]==expected.get("sum") and parity["availableIndex"]==expected.get("index"))
     receipt={"historicalAvailable":parity,"commit":commit,"files":len(entries),"masterRows":len(master),"scoreRows":len(scores),"segments":len(batches),"through":manifest["through"],"duplicateMasterIds":duplicates(master,["id"]),"duplicateScorePositions":duplicates(scores,["id","position"]),"status":"legacy_preserved_not_promoted"}
     if db is not None:
         with db:

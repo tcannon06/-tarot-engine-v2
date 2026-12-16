@@ -13,6 +13,7 @@ const routes={
  "/v2/failure":b=>e.failure(db,b.id,b.payload),
  "/v2/complete":b=>e.complete(db,b.id,b.submission),
  "/v2/verify":b=>e.verify(db,b.id),
+ "/v2/recover":b=>e.recover(db,b.id,b.kind),
  "/v2/status":b=>e.status(db,b.id),
  "/v2/report":b=>e.report(db,b.dataset,b.configHash,b.view),
  "/v2/correction":b=>e.correction(db,b.id,b.batch,b.reason),

@@ -22,7 +22,7 @@ function transaction(db,fn){db.exec("BEGIN IMMEDIATE");try{const x=fn();db.exec(
 function immutable(db,table){for(const action of ["UPDATE","DELETE"])db.exec("CREATE TRIGGER IF NOT EXISTS immutable_"+table+"_"+action+" BEFORE "+action+" ON "+table+" BEGIN SELECT RAISE(ABORT,'append only'); END")}
 export function open(path){
  const p=resolve(path),root=dirname(fileURLToPath(import.meta.url)),rel=relative(root,p);
- require(rel.startsWith("..")||isAbsolute(rel),"Database must be outside source checkout");
+ require(rel===".."||rel.startsWith("../")||isAbsolute(rel),"Database must be outside source checkout");
  mkdirSync(dirname(p),{recursive:true,mode:0o700});
  const db=new DatabaseSync(p);chmodSync(p,0o600);
  db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -94,7 +94,7 @@ export function failure(db,id,payload){
 }
 function metric(rows){const n=rows.length,known=rows.filter(r=>scoreValid(r.score)),sum=known.length===n?known.reduce((a,r)=>a+r.score,0):null;return {eligible:n,known:known.length,missing:n-known.length,sum,index:n&&sum!==null?50*sum/n:null}}
 const mean=a=>a.length&&a.every(x=>x!==null)?a.reduce((s,x)=>s+x,0)/a.length:null;
-function group(rows,key){const m=new Map;for(const r of rows){const k=r[key];if(!m.has(k))m.set(k,[]);m.get(k).push(r)}return Object.fromEntries([...m].map(([k,v])=>[k,metric(v)]))}
+function group(rows,key){const m=new Map;for(const r of rows){const k=r[key];if(!m.has(k))m.set(k,[]);m.get(k).push(r)}return Object.fromEntries([...m].sort(([a],[b])=>String(a).localeCompare(String(b))).map(([k,v])=>[k,metric(v)]))}
 export function metrics(rows,adjusted=true,common=null){
  const rs=rows.filter(r=>r.eligible&&(!adjusted||r.adjusted)&&(!common||common.has(r.questionKey))),spreads=group(rs,"spread"),themes=group(rs,"theme"),m=metric(rs);
  return {...m,positionWeighted:m.index,equalSpreadWeighted:mean(Object.values(spreads).map(x=>x.index)),themeBalanced:mean(Object.values(themes).map(x=>x.index)),spreads,themes};
@@ -157,4 +157,9 @@ export function clarifierCapture(db,id,payload){
 export function clarifierComplete(db,id,interpretation,alternatives,summary){
  require([interpretation,alternatives,summary].every(nonempty),"Full clarifier narrative required");
  return transaction(db,()=>{const i=stored(db,"v2_clarifier_intent",id),c=stored(db,"v2_clarifier_capture",id);const b={intent:i.body,capture:c.body,captureHash:c.hash,interpretation,alternatives,summary,drawType:"clarifier",excludedFromPrimary:true};const h=insertImmutable(db,"v2_clarifier_complete",id,b,"INSERT INTO v2_clarifier_complete VALUES(?,?,?)",[id]);require(stored(db,"v2_clarifier_complete",id).hash===h,"Clarifier readback failed");return {id,sha256:h,state:"verified_local_commit"}});
+}
+
+export function recover(db,id,kind="capture"){
+ require(["intent","capture","failure","completed","clarifier_intent","clarifier_capture","clarifier_complete"].includes(kind),"Unknown recovery type");
+ return stored(db,"v2_"+kind,id);
 }
