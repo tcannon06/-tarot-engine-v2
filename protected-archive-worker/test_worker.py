@@ -43,6 +43,54 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(api.commit(self.ref,files),new)
         ref=[x for x in calls if x[0]=="git/refs/heads/main"]
         self.assertEqual(ref,[("git/refs/heads/main","PATCH",{"sha":new,"force":False})])
+    def test_readback_retry_only_never_repeats_patch(self):
+        api=w.Api(w.PRIVATE,"synthetic");data=b'fixture';new="d"*40
+        responses=[self.ref,self.ref,self.ref,new];calls=[]
+        def call(path,method="GET",body=None):
+            calls.append((path,method,body))
+            if path=="git/ref/heads/main":return {"object":{"sha":responses.pop(0)}}
+            if path=="git/commits/"+self.ref:return {"tree":{"sha":"f"*40}}
+            if path=="git/blobs":return {"sha":w.blob(data)}
+            if path=="git/trees":return {"sha":"e"*40}
+            if path=="git/commits":return {"sha":new}
+            if path=="git/refs/heads/main":return {}
+            raise AssertionError(path)
+        with patch.object(api,"call",side_effect=call),patch.object(api,"read",side_effect=[b'stale',data]),patch.object(w.time,"sleep") as sleep:
+            self.assertEqual(api.commit(self.ref,{"fixture.json":data}),new)
+            self.assertEqual(sleep.call_count,2)
+        self.assertEqual(sum(x[1]=="PATCH" for x in calls),1)
+    def test_unrelated_head_never_accepted(self):
+        api=w.Api(w.PRIVATE,"synthetic");data=b'fixture';new="d"*40
+        heads=[self.ref,self.ref,"9"*40];calls=[]
+        def call(path,method="GET",body=None):
+            calls.append((path,method,body))
+            if path=="git/ref/heads/main":return {"object":{"sha":heads.pop(0)}}
+            if path=="git/commits/"+self.ref:return {"tree":{"sha":"f"*40}}
+            if path=="git/blobs":return {"sha":w.blob(data)}
+            if path=="git/trees":return {"sha":"e"*40}
+            if path=="git/commits":return {"sha":new}
+            if path=="git/refs/heads/main":return {}
+            raise AssertionError(path)
+        with patch.object(api,"call",side_effect=call),patch.object(api,"read") as read,patch.object(w.time,"sleep") as sleep:
+            with self.assertRaises(w.CommitConcurrentHeadError):api.commit(self.ref,{"fixture.json":data})
+            read.assert_not_called();sleep.assert_not_called()
+        self.assertEqual(sum(x[1]=="PATCH" for x in calls),1)
+    def test_persistent_file_mismatch_stops_without_write_retry(self):
+        api=w.Api(w.PRIVATE,"synthetic");data=b'fixture';new="d"*40
+        heads=[self.ref,self.ref,new];calls=[]
+        def call(path,method="GET",body=None):
+            calls.append((path,method,body))
+            if path=="git/ref/heads/main":return {"object":{"sha":heads.pop(0)}}
+            if path=="git/commits/"+self.ref:return {"tree":{"sha":"f"*40}}
+            if path=="git/blobs":return {"sha":w.blob(data)}
+            if path=="git/trees":return {"sha":"e"*40}
+            if path=="git/commits":return {"sha":new}
+            if path=="git/refs/heads/main":return {}
+            raise AssertionError(path)
+        with patch.object(api,"call",side_effect=call),patch.object(api,"read",return_value=b'wrong') as read,patch.object(w.time,"sleep") as sleep:
+            with self.assertRaises(w.CommitFileReadbackError):api.commit(self.ref,{"fixture.json":data})
+            self.assertEqual(read.call_count,5);self.assertEqual(sleep.call_count,4)
+        self.assertEqual(sum(x[1]=="PATCH" for x in calls),1)
     def test_processing_only_prepares_eight_private_files(self):
         day="2000-01-01";src=f"execution-inventory/{day}/{self.id}";key="x"
         def b(x):return json.dumps(x).encode()

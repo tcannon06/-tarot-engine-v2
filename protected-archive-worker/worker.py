@@ -46,6 +46,10 @@ def event_request(event):
             and i.get("title")=="Tarot processing request "+q["id"],"Invalid processing request")
     return q
 
+class CommitHeadReadbackError(ValueError): pass
+class CommitFileReadbackError(ValueError): pass
+class CommitConcurrentHeadError(ValueError): pass
+
 class Api:
     def __init__(self,repo,token):
         require(repo in (PUBLIC,PRIVATE) and bool(token),"Missing scoped credential")
@@ -100,8 +104,26 @@ class Api:
         c=self.call("git/commits","POST",{"message":"Complete verified protected reading atomically","tree":tree["sha"],"parents":[parent]})
         require(self.head()==parent,"Private archive changed during staging")
         self.call("git/refs/heads/main","PATCH",{"sha":c["sha"],"force":False})
-        require(self.head()==c["sha"],"Atomic commit readback mismatch")
-        for p,data in files.items():require(self.read(p,c["sha"])==data,"Atomic file readback mismatch")
+        # PATCH is issued exactly once. Retry only readback of that exact commit,
+        # because GitHub may briefly serve the previous ref or stale file bytes.
+        # Never accept an unrelated head or persistent mismatch, and never redraw.
+        for attempt in range(5):
+            try: observed=self.head()
+            except (OSError,ValueError,KeyError):
+                if attempt==4:raise CommitHeadReadbackError("Atomic commit head unavailable")
+            else:
+                if observed==c["sha"]:break
+                if observed!=parent:raise CommitConcurrentHeadError("Private archive advanced after publication")
+                if attempt==4:raise CommitHeadReadbackError("Atomic commit head not confirmed")
+            time.sleep(2**attempt)
+        for p,data in files.items():
+            for attempt in range(5):
+                try:
+                    if self.read(p,c["sha"])==data:break
+                except (OSError,ValueError,KeyError):
+                    pass
+                if attempt==4:raise CommitFileReadbackError("Atomic file readback not confirmed")
+                time.sleep(2**attempt)
         return c["sha"]
 
 def context(public):

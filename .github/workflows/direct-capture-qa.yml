@@ -15,3 +15,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 protected-archive-worker/test_direct_capture.py
+      - run: python3 protected-archive-worker/test_worker.py
