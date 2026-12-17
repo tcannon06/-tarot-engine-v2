@@ -1,0 +1,74 @@
+name: Encrypted Python draw transport v2
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'draw-transport-v2/requests/*.json'
+permissions:
+  contents: write
+concurrency:
+  group: encrypted-python-draw-v2
+  cancel-in-progress: false
+jobs:
+  draw:
+    if: github.repository == 'tcannon06/-tarot-engine-v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Deterministic guard tests (no real draw)
+        run: python3 -m unittest discover -s draw-transport-v2 -p 'test_*.py' -v
+      - name: Run only new registered requests
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mapfile -t requests < <(git diff --name-only --diff-filter=A "$PUSH_BEFORE" "$PUSH_AFTER" -- 'draw-transport-v2/requests/*.json')
+          for request in "${requests[@]}"; do
+            [[ "$request" =~ ^draw-transport-v2/requests/D2-[0-9a-f]{32}\.json$ ]]
+            id="$(basename "$request" .json)"
+            reservation="draw-transport-v2/reservations/$id.json"
+            receipt="draw-transport-v2/captures/$id.json"
+            git fetch origin main
+            git merge --ff-only origin/main
+            # Refuse any request edited after its original registration.
+            git show "$PUSH_AFTER:$request" | cmp - "$request"
+            if [[ -f "$receipt" ]]; then
+              python3 draw-transport-v2/runner.py verify "$request"
+              continue
+            fi
+            if [[ -f "$reservation" ]]; then
+              echo "::error::Unresolved durable reservation; recover original receipt. No redraw."
+              exit 1
+            fi
+            python3 draw-transport-v2/runner.py reserve "$request"
+            git add -- "$reservation"
+            git commit -m "Reserve draw $id before randomization"
+            git push origin HEAD:main
+            git fetch origin main
+            git show "origin/main:$reservation" | cmp - "$reservation"
+            python3 draw-transport-v2/runner.py execute "$request"
+            # Preserve first, then check success. Failed traces are archived, not retried.
+            git add -- "$receipt"
+            git commit -m "Preserve immutable Python capture $id"
+            git push origin HEAD:main
+            git fetch origin main
+            git show "origin/main:$receipt" | cmp - "$receipt"
+            python3 draw-transport-v2/runner.py verify "$request"
+          done
+      - name: Recovery copy if commit or verification failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-draw-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            draw-transport-v2/reservations/*.json
+            draw-transport-v2/captures/*.json
+          if-no-files-found: ignore
+          retention-days: 7
