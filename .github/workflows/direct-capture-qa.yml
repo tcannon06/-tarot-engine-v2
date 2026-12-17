@@ -5,6 +5,7 @@ on:
       - 'protected-archive-worker/**'
       - '.github/workflows/protected-direct-capture.yml'
       - '.github/workflows/direct-capture-qa.yml'
+      - '.github/workflows/protected-supplementary-capture.yml'
 permissions:
   contents: read
 jobs:
@@ -17,3 +18,4 @@ jobs:
       - run: python3 protected-archive-worker/test_direct_capture.py
       - run: python3 protected-archive-worker/test_worker.py
       - run: python3 protected-archive-worker/test_pre_rng_recovery.py
+      - run: python3 protected-archive-worker/test_supplementary_capture.py
