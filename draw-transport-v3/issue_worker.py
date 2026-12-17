@@ -135,6 +135,12 @@ def process(root, event, recovery, *, primary_allowed=False):
             runner.execute(request)
             commit_push(data, [capture], "Preserve encrypted capture " + id)
             require(runner.verify(request) == 0, "Failed capture preserved; no redraw")
+            envelope=runner.read(capture)
+            # Public log contains only hashes; the protected archive worker can
+            # independently check exact decrypted receipt bytes without a key.
+            print(json.dumps({"receiptEvidenceV3":{"id":id,"requestSha256":envelope["requestSha256"],
+                "ciphertextSha256":envelope["ciphertextSha256"],"plaintextSha256":envelope["plaintextSha256"],
+                "captureBlob":blob(capture.read_bytes()),"state":envelope["state"]}},separators=(",",":")))
             return "new_capture"
         finally:
             # Copy only opaque/encrypted files, even if push or verification failed.
