@@ -11,8 +11,9 @@ INTENT=f"draw-v2/registrations/{ID}/registration.json"
 class FakePrivate:
     def __init__(self):
         self.ref="0"*40
-        self.files={REG:encode({"requests":{KEY:{"id":ID,"state":"reserved","transport":TRANSPORT}}}),
-                    INTENT:encode({"id":ID,"authorizationKey":KEY,"transport":TRANSPORT,"runnerBlob":PIN,"drawType":"primary","historicalLedgerEligible":True,"explicitUserRequest":"synthetic fixture"})}
+        pins={k:"a"*40 for k in ("workerBlob","workflowBlob","entryBlob")}
+        self.files={REG:encode({"requests":{KEY:{"id":ID,"state":"reserved","transport":TRANSPORT,**pins}}}),
+                    INTENT:encode({"id":ID,"authorizationKey":KEY,"transport":TRANSPORT,"runnerBlob":PIN,"drawType":"primary","historicalLedgerEligible":True,"explicitUserRequest":"synthetic fixture",**pins})}
     def head(self):return self.ref
     def read(self,path,ref):
         assert ref==self.ref

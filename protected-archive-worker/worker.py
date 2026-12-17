@@ -125,6 +125,15 @@ def process(q,private):
         registry_path="draw-v2/request-authorizations.json";registry=put(registry_path,private.read(registry_path,ref))
         state=json.loads(registry.read_bytes())["requests"].get(json.loads(reg.read_bytes())["authorizationKey"],{})
         require(state.get("id")==id and state.get("state")=="captured","No captured authorization or already archived")
+        registration=json.loads(reg.read_bytes())
+        if registration.get("transport")=="protected-direct-private-v4":
+            original=private.read(f"draw-v2/registrations/{id}/registration.json",ref)
+            require(json.loads(original)==registration,"Original direct registration changed")
+            require(blob(original)==receipt_json["metadata"]["registrationBlob"],"Direct registration digest mismatch")
+            reservation=private.read(f"draw-v2/direct-captures/{id}/reservation.json",ref)
+            require(blob(reservation)==state["reservationBlob"]==receipt_json["metadata"]["reservationBlob"],"Direct reservation digest mismatch")
+            require(json.loads(reservation)["github"]==receipt_json["metadata"]["github"],"Direct reservation context mismatch")
+            require(private.read(f"draw-v2/direct-captures/{id}/receipt.json",ref)==receipt.read_bytes(),"Staged receipt differs from private original")
         for path in ("data/reading-ledger-v2/manifest.json","data/analytics-v1/retrieval-index.json","reports/latest-cumulative.json"):put(path,private.read(path,ref))
         pointer=json.loads((root/"reports/latest-cumulative.json").read_bytes());cp=pointer["path"]
         require(re.fullmatch(r"reports/cumulative-[A-Za-z0-9_-]+\.json",cp),"Invalid checkpoint path");put(cp,private.read(cp,ref))

@@ -57,7 +57,7 @@ def capture(private, request, issue_number, runner, source, github):
             and registration["transport"]==TRANSPORT and registration["runnerBlob"]==PIN
             and registration["drawType"]=="primary" and registration["historicalLedgerEligible"] is True
             and registration["explicitUserRequest"].strip(), "Invalid registered intent")
-    require(all(entry.get(k)==registration.get(k) for k in ("workerBlob","workflowBlob","entryBlob")),"Registry code pins mismatch")
+    require(all(isinstance(entry.get(k),str) and re.fullmatch(r"[0-9a-f]{40}",entry[k]) and entry[k]==registration.get(k) for k in ("workerBlob","workflowBlob","entryBlob")),"Registry code pins mismatch")
     require(entry.get("id")==id and entry.get("state")=="reserved"
             and entry.get("transport")==TRANSPORT, "No new authorized request")
     require(all(k==key or v["state"]=="completed" for k,v in registry["requests"].items()),
