@@ -5,7 +5,7 @@ import urllib.error
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 from types import SimpleNamespace
-from supplementary_capture import capture, prepare, parse, draw_trace, REGISTRY, CATALOG, TRANSPORT, blob, sha, encode
+from supplementary_capture import capture, prepare, parse, draw_trace, REGISTRY, CATALOG, ACTIVE, LEGACY_INDEX, TRANSPORT, blob, sha, encode
 from direct_capture import PIN, load_runner
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -41,13 +41,16 @@ class Tests(unittest.TestCase):
         self.reg={"id":ID,"authorizationKey":KEY,"readingId":RID,"mode":"supplemental","transport":TRANSPORT,
                   "historicalLedgerEligible":False,"explicitUserRequest":"fixture","pins":self.pins,
                   "catalogBlob":blob(catalog),"expectedCards":2,"spreads":[{"spread":"TEST02","positions":self.pos,"definitionSource":self.definition["source"]}]}
-        self.files={CATALOG:catalog};self.rng=FakeRng();self.factory=MagicMock(return_value=self.rng)
+        self.legacy=encode({"schema":"supplementary-legacy-deck-index-v1","parents":{}})
+        self.files={CATALOG:catalog,LEGACY_INDEX:self.legacy,ACTIVE:encode({"supplementaryCapture":{"status":"enabled_synthetic_verified","pins":self.pins,"legacyDeckIndexBlob":blob(self.legacy)}})};self.rng=FakeRng();self.factory=MagicMock(return_value=self.rng)
         self.refresh()
     def refresh(self):
         raw=encode(self.reg)
         entry={"id":ID,"readingId":self.reg["readingId"],"state":"reserved","transport":TRANSPORT,"pins":self.pins,"registrationBlob":blob(raw)}
         if "parent" in self.reg:entry["parent"]=self.reg["parent"]
-        self.files.update({PREFIX+"registration.json":raw,REGISTRY:encode({"requests":{KEY:entry}})})
+        entries={KEY:entry}
+        if "parent" in self.reg:entries["primary"]={"id":self.reg["parent"],"state":"completed","transport":"protected-direct-private-v4","archiveBlob":self.reg["parentBlob"]}
+        self.files.update({PREFIX+"registration.json":raw,REGISTRY:encode({"requests":entries})})
         self.git=FakeGit(self.files);self.q={"id":ID,"privateCommit":REF,"registrationBlob":blob(raw)}
     def invoke(self):
         return capture(self.git,self.q,1,self.runner,self.deck_source,self.source,{},self.pins,self.factory)
@@ -83,7 +86,7 @@ class Tests(unittest.TestCase):
                 "completed":{"body":{"records":original}}}
         pp="readings/2000-01-01/P.json";self.files[pp]=encode(parent)
         self.reg.update(mode="clarifier",readingId="CL105-fixture",parent="P",parentPath=pp,parentBlob=blob(self.files[pp]),
-                        parentHistory={"state":"no_prior_clarifier_found","checkedCommit":REF,"parent":"P"},expectedCards=105,
+                        legacyDeckIndexBlob=blob(self.legacy),expectedCards=105,
                         spreads=[{"spread":s["spread"],"deckSession":s["deckSession"],"parentReadingId":s["readingId"],
                                   "positions":[{"position":p["position"],"question":p["question"]} for p in s["positions"]]} for s in original])
         self.refresh()
@@ -95,14 +98,33 @@ class Tests(unittest.TestCase):
         for a,b in zip(original,t["results"]):
             self.assertEqual(a["deckSession"],b["deckSession"])
             self.assertFalse({p["card"] for p in a["positions"]}&{p[1] for p in b["cards"]})
-    def test_previous_clarifier_is_blocked(self):
+    def test_prior_round_excluded_on_every_deck(self):
+        original=self.clarifier_fixture()
+        first=[]
+        for p in original:
+            n=len(p["positions"])
+            first.append({"spread":p["spread"],"deckSession":p["deckSession"],
+                          "cards":[[j,c,"U"] for j,c in enumerate(self.runner.DECK[n:2*n],1)]})
+        prior_id="CL105-prior"
+        prior_raw=encode({"trace":{"id":prior_id,"parent":"P","cardCount":105,"results":first}})
+        path="readings/2000-01-01/prior.json";self.files[path]=prior_raw
+        index=encode({"schema":"supplementary-legacy-deck-index-v1","parents":{"P":{"state":"reconciled","archiveBlob":self.reg["parentBlob"],"receipts":[{"path":path,"blob":blob(prior_raw),"readingId":prior_id}]}}})
+        self.files[LEGACY_INDEX]=index
+        self.files[ACTIVE]=encode({"supplementaryCapture":{"status":"enabled_synthetic_verified","pins":self.pins,"legacyDeckIndexBlob":blob(index)}})
+        self.reg["legacyDeckIndexBlob"]=blob(index);self.refresh()
+        self.assertEqual(self.invoke()["state"],"captured")
+        t=json.loads(self.files[PREFIX+"receipt.json"])["trace"]
+        for p,f,row in zip(original,first,t["results"]):
+            used={x["card"] for x in p["positions"]}|{c[1] for c in f["cards"]}
+            self.assertFalse(used&{c[1] for c in row["cards"]})
+    def test_unresolved_prior_is_blocked(self):
         self.clarifier_fixture()
-        registry=json.loads(self.files[REGISTRY]);registry["requests"]["prior"]={"id":"prior","state":"completed","parent":"P"}
+        registry=json.loads(self.files[REGISTRY]);registry["requests"]["prior"]={"id":"D2-"+"e"*32,"state":"completed","parent":"P","transport":TRANSPORT}
         self.files[REGISTRY]=encode(registry)
-        with self.assertRaises(ValueError):self.invoke()
+        with self.assertRaises((KeyError,ValueError)):self.invoke()
         self.factory.assert_not_called()
-    def test_unresolved_history_is_blocked(self):
-        self.clarifier_fixture();self.reg["parentHistory"]["state"]="unknown";self.refresh()
+    def test_inactive_route_is_blocked(self):
+        self.files[ACTIVE]=encode({"supplementaryCapture":{"status":"review_only","pins":self.pins}})
         with self.assertRaises(ValueError):self.invoke()
         self.factory.assert_not_called()
 if __name__=="__main__":unittest.main()

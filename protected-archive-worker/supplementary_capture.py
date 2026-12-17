@@ -18,6 +18,8 @@ WORKFLOW=".github/workflows/protected-supplementary-capture.yml"
 TRANSPORT="protected-supplementary-private-v1"
 REGISTRY="draw-v2/request-authorizations.json"
 CATALOG="definitions/supplemental-spread-index-v1.json"
+LEGACY_INDEX="draw-v2/supplementary-legacy-deck-index-v1.json"
+ACTIVE="draw-v2/active-transport.json"
 READING_ID=re.compile(r"(?:CL|SUP)[A-Za-z0-9_-]{1,95}")
 ARCHIVE_PATH=re.compile(r"readings/\d{4}-\d{2}-\d{2}/[A-Za-z0-9_-]+\.json")
 
@@ -57,7 +59,7 @@ def absent(call):
         raise
     return False
 
-def prepare(reg,private,ref,deck,registry):
+def prepare(reg,private,ref,deck,registry,active):
     """Validate exact questions and deck availability before reserving."""
     rid=reg["readingId"];mode=reg["mode"];selected=reg["spreads"]
     require(isinstance(selected,list) and 0<len(selected)<=30,"Invalid batch size")
@@ -88,19 +90,51 @@ def prepare(reg,private,ref,deck,registry):
                 and parent["externalVerification"]["status"]=="external_verified","Original parent must be verified")
         original=parent["completed"]["body"]["records"]
         require(len(original)==len(selected)==11 and sum(len(s["positions"]) for s in original)==105,"Full Standard 11 only")
-        # Explicit pinned inventory proof is required. Legacy archives were not in the new registry.
-        # An archive scan is a preflight, not permission to redraw previously used cards.
-        inventory=reg["parentHistory"]
-        require(inventory.get("state")=="no_prior_clarifier_found" and inventory.get("checkedCommit")==ref
-                and inventory.get("parent")==parent["id"],"Prior-deck inventory unresolved")
-        require(not any(v.get("parent")==parent["id"] for v in registry["requests"].values()
-                        if v.get("id")!=reg["id"]),"Prior registered clarifier exists")
+        # Parent is bound to its completed primary authorization, not just a JSON claim.
+        original_auth=[v for v in registry["requests"].values() if v["id"]==parent["id"]]
+        require(len(original_auth)==1 and original_auth[0]["state"]=="completed"
+                and original_auth[0]["transport"] in ("protected-direct-private-v4","protected-issue-v3")
+                and original_auth[0]["archiveBlob"]==reg["parentBlob"],"Parent authorization mismatch")
+        raw_index=private.read(LEGACY_INDEX,ref)
+        require(blob(raw_index)==active["legacyDeckIndexBlob"]==reg["legacyDeckIndexBlob"],"Legacy deck index changed")
+        index=json.loads(raw_index)
+        require(index["schema"]=="supplementary-legacy-deck-index-v1","Invalid legacy deck index")
+        old=index["parents"].get(parent["id"])
+        history=[]
+        if old is not None:
+            require(old["state"]=="reconciled" and old["archiveBlob"]==reg["parentBlob"],"Historical parent deck requires review")
+            history.extend(old["receipts"])
+        for v in registry["requests"].values():
+            if v.get("parent")!=parent["id"] or v["id"]==reg["id"]:continue
+            require(v["state"]=="completed" and v["transport"]==TRANSPORT
+                    and ID.fullmatch(v["id"]) and HEX.fullmatch(v["receiptBlob"]),"Unresolved prior clarifier")
+            history.append({"path":f'draw-v2/supplementary-captures/{v["id"]}/receipt.json',"blob":v["receiptBlob"],"readingId":v["readingId"]})
+        require(len({h["path"] for h in history})==len(history),"Duplicate prior receipt")
+        consumed={p["deckSession"]:{x["card"] for x in p["positions"]} for p in original}
+        require(len(consumed)==11,"Repeated parent deck")
+        prior=read_many(private,[h["path"] for h in history],ref)
+        for h in history:
+            raw_prior=prior[h["path"]]
+            require(blob(raw_prior)==h["blob"],"Prior receipt changed")
+            t=json.loads(raw_prior)["trace"]
+            require(t["id"]==h["readingId"] and t["parent"]==parent["id"]
+                    and not t.get("failed",False) and len(t["results"])==11 and t["cardCount"]==105,"Invalid prior trace")
+            for p,row in zip(original,t["results"]):
+                n=len(p["positions"])
+                require(row["spread"]==p["spread"] and row["deckSession"]==p["deckSession"]
+                        and len(row["cards"])==n,"Prior deck geometry mismatch")
+                used=consumed[p["deckSession"]]
+                for j,card,o in row["cards"]:
+                    require(type(j) is int and 1<=j<=n and card in deck and o in ("U","R")
+                            and card not in used,"Prior deck overlap")
+                    used.add(card)
+                require([a[0] for a in row["cards"]]==list(range(1,n+1)),"Prior position mismatch")
         for p,s in zip(original,selected):
             require(s["spread"]==p["spread"] and s["positions"]==questions(p["positions"])
                     and s["parentReadingId"]==p["readingId"] and s["deckSession"]==p["deckSession"],"Parent position/deck mismatch")
             used=[x["card"] for x in p["positions"]]
             require(len(set(used))==len(used) and set(used)<=set(deck),"Invalid parent deck")
-            remaining=[c for c in deck if c not in used]
+            remaining=[c for c in deck if c not in consumed[p["deckSession"]]]
             require(len(remaining)>=len(used),"Original deck exhausted")
             plan.append({"spread":p["spread"],"deckSession":p["deckSession"],
                          "positions":s["positions"],"remaining":remaining})
@@ -131,7 +165,9 @@ def capture(private,q,issue_number,runner,deck_source,source,github,pins,rng_fac
     require(private.head()==ref,"Private checkpoint advanced")
     require(blob(deck_source.encode())==PIN and len(set(runner.DECK))==78,"Pinned deck changed")
     require(blob(source.encode())==pins["captureBlob"],"Capture code pin changed")
-    files=read_many(private,[REGISTRY,prefix+"registration.json"],ref)
+    files=read_many(private,[REGISTRY,prefix+"registration.json",ACTIVE],ref)
+    active=json.loads(files[ACTIVE])["supplementaryCapture"]
+    require(active["status"]=="enabled_synthetic_verified" and active["pins"]==pins,"Supplementary route not activated")
     raw=files[prefix+"registration.json"];reg=json.loads(raw)
     registry=json.loads(files[REGISTRY]);key=sha(("external-draw:"+id).encode());entry=registry["requests"].get(key,{})
     require(blob(raw)==q["registrationBlob"]==entry.get("registrationBlob"),"Registration digest mismatch")
@@ -147,7 +183,7 @@ def capture(private,q,issue_number,runner,deck_source,source,github,pins,rng_fac
             and absent(lambda:private.read(prefix+"receipt.json",ref))
             and absent(lambda:private.call("git/ref/heads/recovery/direct-"+id)),"Existing attempt; recover, never redraw")
     progress("definition_and_deck_validation")
-    plan=prepare(reg,private,ref,runner.DECK,registry)
+    plan=prepare(reg,private,ref,runner.DECK,registry,active)
     require(sum(len(s["positions"]) for s in plan)==reg["expectedCards"],"Count changed")
     reservation=encode({"id":id,"registrationBlob":blob(raw),"issueNumber":issue_number,"github":github,
                         "state":"executing","readingId":reg["readingId"],"mode":reg["mode"]})
