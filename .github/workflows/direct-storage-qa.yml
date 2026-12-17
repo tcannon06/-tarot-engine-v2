@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: protected-private-archive
+  group: direct-storage-synthetic-qa
   cancel-in-progress: false
 jobs:
   qa:
