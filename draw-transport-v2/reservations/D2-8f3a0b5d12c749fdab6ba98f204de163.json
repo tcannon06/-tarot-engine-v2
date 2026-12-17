@@ -1,0 +1,17 @@
+{
+  "id": "D2-8f3a0b5d12c749fdab6ba98f204de163",
+  "mode": "synthetic",
+  "requestBlob": "c6f5cda315e2d7cf09cd0ead8bbdd5cd81d6edd4",
+  "requestSha256": "89fb07ae5c2259119eaf00d547043a059cc4c3af934619bd8e3911a6293b1123",
+  "runnerBlob": "9abfa14814e32d034bd51e65fef9e67a24006935",
+  "certificateSha256": "60c6abff8f0565baf45d2d056b2e9427993d3d04021f986c9b27f83dbbb22e82",
+  "state": "reserved",
+  "time": "2026-12-16T17:01:48.716326-08:00",
+  "github": {
+    "GITHUB_REPOSITORY": "tcannon06/-tarot-engine-v2",
+    "GITHUB_RUN_ID": "49946831995",
+    "GITHUB_RUN_ATTEMPT": "1",
+    "GITHUB_SHA": "a55f8f76c53786eb0f4ae83747b7101103e4b862",
+    "GITHUB_WORKFLOW_REF": "tcannon06/-tarot-engine-v2/.github/workflows/encrypted-python-draw-v2.yml@refs/heads/main"
+  }
+}
