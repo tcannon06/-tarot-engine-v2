@@ -30,13 +30,18 @@ def main():
     try:
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")==PUBLIC
                 and os.environ.get("GITHUB_REF")=="refs/heads/main" and os.environ.get("GITHUB_WORKFLOW_REF")==WORKFLOW
-                and os.environ.get("GITHUB_EVENT_NAME")=="issues" and os.environ.get("PROTECTED_DIRECT_CAPTURE_ENABLED")=="true","Inactive")
+                and os.environ.get("GITHUB_EVENT_NAME")=="issues" and os.environ.get("PROTECTED_ARCHIVE_WORKER_ENABLED")=="true","Inactive")
         public=Api(PUBLIC,os.environ.get("GITHUB_TOKEN",""))
         b=public.call("branches/main")
         require(b["protected"] is True and b["commit"]["sha"]==os.environ["GITHUB_SHA"],"Unprotected or stale code")
         private=Api(PRIVATE,os.environ.get("TAROT_ARCHIVE_TOKEN",""))
         require(private.call("")["private"] is True,"Private target required")
         q,number=parse(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()))
+        reg=json.loads(private.read(f"draw-v2/registrations/{q['id']}/registration.json",q["privateCommit"]))
+        from direct_capture import blob
+        root=Path(__file__).resolve().parent.parent
+        for path,key in [(".github/workflows/protected-direct-capture.yml","workflowBlob"),("protected-archive-worker/direct_capture.py","workerBlob"),("protected-archive-worker/direct_entry.py","entryBlob")]:
+            require(blob((root/path).read_bytes())==reg[key],"Registration code pin mismatch")
         runner,source=load_runner(Path(__file__).resolve().parent.parent)
         github={k:os.environ[k] for k in ("GITHUB_REPOSITORY","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","GITHUB_SHA","GITHUB_WORKFLOW_REF")}
         result=capture(private,q,number,runner,source,github)
