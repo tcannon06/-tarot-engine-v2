@@ -45,6 +45,16 @@ def retry_read(fn):
 def check(ok):
     if not ok:raise ValueError("Readback mismatch")
 
+def terminal(private,entry,parent):
+    if entry["state"]=="completed":return True
+    if not (entry["state"]=="invalidated_unrecoverable" and entry.get("transport")==TRANSPORT and entry.get("historicalLedgerEligible") is False and entry.get("invalidationAuthorized") is True):return False
+    id=entry["id"]
+    if not ID.fullmatch(id) or entry.get("invalidationPath")!=f"draw-v2/direct-captures/{id}/invalidation.json":return False
+    correction=json.loads(private.read(entry["invalidationPath"],parent))
+    failure=private.read(f"draw-v2/direct-captures/{id}/failure-observation.json",parent)
+    return (correction["id"]==id and correction["state"]==entry["state"] and correction["historicalLedgerEligible"] is False
+            and bool(correction["explicitUserRequest"].strip()) and correction["failureObservationBlob"]==entry["failureObservationBlob"]==blob(failure))
+
 def capture(private, request, issue_number, runner, source, github, progress=lambda phase:None):
     """Private API implements head/read/commit; commit must be leased and read back.
     A durable executing state is written before RNG. Any interruption blocks
@@ -72,7 +82,7 @@ def capture(private, request, issue_number, runner, source, github, progress=lam
     require(all(isinstance(entry.get(k),str) and re.fullmatch(r"[0-9a-f]{40}",entry[k]) and entry[k]==registration.get(k) for k in ("workerBlob","workflowBlob","entryBlob")),"Registry code pins mismatch")
     require(entry.get("id")==id and entry.get("state")=="reserved"
             and entry.get("transport")==TRANSPORT, "No new authorized request")
-    require(all(k==key or v["state"]=="completed" for k,v in registry["requests"].items()),
+    require(all(k==key or terminal(private,v,parent) for k,v in registry["requests"].items()),
             "Another outstanding request")
     reservation_path=f"draw-v2/direct-captures/{id}/reservation.json"
     reservation=encode({"id":id,"issueNumber":issue_number,"registrationBlob":blob(raw),
