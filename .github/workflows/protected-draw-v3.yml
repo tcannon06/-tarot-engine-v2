@@ -1,0 +1,33 @@
+# Inactive candidate until reviewed and installed on the default branch.
+# Receives only opaque requests; NEVER handles plaintext or archive credentials.
+name: Protected external draw v3
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: write
+concurrency:
+  group: protected-external-draw-v3
+  cancel-in-progress: false
+jobs:
+  draw:
+    if: github.repository == 'tcannon06/-tarot-engine-v2' && github.event.issue.author_association == 'OWNER' && github.actor == 'tcannon06' && startsWith(github.event.issue.title, 'Tarot draw request D2-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Run isolated deterministic guard tests
+        run: python3 -m unittest discover -s draw-transport-v3 -p 'test_*.py' -v
+      - name: Run pinned Python from default branch against isolated data ref
+        run: python3 draw-transport-v3/issue_worker.py --event "$GITHUB_EVENT_PATH" --recovery "$RUNNER_TEMP/draw-v3-recovery"
+      - name: Preserve opaque recovery evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: protected-draw-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/draw-v3-recovery
+          if-no-files-found: ignore
+          retention-days: 7
