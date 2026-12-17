@@ -1,0 +1,17 @@
+name: Direct capture synthetic QA
+on:
+  pull_request:
+    paths:
+      - 'protected-archive-worker/**'
+      - '.github/workflows/protected-direct-capture.yml'
+      - '.github/workflows/direct-capture-qa.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 protected-archive-worker/test_direct_capture.py
