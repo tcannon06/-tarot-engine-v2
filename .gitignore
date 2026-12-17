@@ -1,9 +1,0 @@
-*.sqlite*
-*.db
-*.db-*
-.env*
-private/
-runtime/
-exports/
-__pycache__/
-*.pyc
