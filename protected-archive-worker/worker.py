@@ -139,7 +139,7 @@ def process(q,private):
         run_silent(["node",str(root/"draw-v2/engine/bridge/private-completion.mjs"),"primary-worker","complete",str(receipt),
                     str(root/"draw-v2/engine/production/config/TRACK105-v1.json"),str(reg),str(out),str(db),str(sub),str(registry)])
         archive=out/"archive.json";ap=f"readings/{date}/{id}.json";data=archive.read_bytes();a=json.loads(data)
-        require(a["id"]==id and a["historicalLedgerEligible"] is True and a["externalVerification"]["receiptProvenance"]=="protected_job_log_v1","Completion proof wrong")
+        require(a["id"]==id and a["historicalLedgerEligible"] is True and a["externalVerification"]["receiptProvenance"] in ("protected_job_log_v1","protected_direct_job_log_v4"),"Completion proof wrong")
         put(ap,data)
         run_silent(["python3",str(root/"draw-v2/append_private_ledger.py"),"--root",str(root),"--archive",ap,"--archive-blob",blob(data),
                     "--out",str(delta),"--checkpoint",cp,"--receipt",str(receipt),"--protected-worker"])

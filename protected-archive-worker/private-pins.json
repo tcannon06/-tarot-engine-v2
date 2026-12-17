@@ -1,13 +1,14 @@
 {
   "draw-v2/external_gate_v3.py": "f86bd42ed5baa49acb7d816004d2a427e9e2a8f3",
-  "draw-v2/protected_receipt_gate.py": "b7d7ff68a1095c52017b181933cebabf77e2a509",
+  "draw-v2/protected_receipt_gate.py": "c83a8b582a9f19ee1d05bbecc0871f5cc8ceb77c",
   "draw-v2/append_private_ledger.py": "fea032e61021c412f36979155ffd5c0004790165",
-  "draw-v2/engine/bridge/private-completion.mjs": "b7d823ae1b7f063c85c6dcae5bfcd2a7103b7251",
+  "draw-v2/engine/bridge/private-completion.mjs": "df68648d0dae60c5791e0a0aed56834e0cb76147",
   "draw-v2/transport_gate.py": "0e6328f7ee3aa29a44821439ff37d46fcbc99cc3",
   "draw-v2/engine/reporting.mjs": "21ad1becda1e694a0140e294fb0c319b18d92ad8",
   "draw-v2/engine/bridge/standard-output.mjs": "1d9775856d3002595e0940ab49bd26d4d9768c31",
   "draw-v2/engine/bridge/chart-data.mjs": "65e1e38c30d6748bccf4f255724ee624713388d5",
   "draw-v2/engine/runtime.mjs": "2e72ce84284edd2ff0b0f08c7db15cb8ee5f839f",
   "draw-v2/engine/production/config/TRACK105-v1.json": "46f098cf1ccfd98462d6d0ba8dc92f5bd9781d00",
-  "draw-v2/external_gate.py": "10934832fc25380fdf5c8ed6cdfc747b66db72d0"
+  "draw-v2/external_gate.py": "10934832fc25380fdf5c8ed6cdfc747b66db72d0",
+  "draw-v2/direct_receipt_gate.py": "6b9504c75899a7189983dde17504762c4550e834"
 }
