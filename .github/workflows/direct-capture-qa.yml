@@ -19,3 +19,4 @@ jobs:
       - run: python3 protected-archive-worker/test_worker.py
       - run: python3 protected-archive-worker/test_pre_rng_recovery.py
       - run: python3 protected-archive-worker/test_supplementary_capture.py
+      - run: python3 protected-archive-worker/test_evidence_cache.py

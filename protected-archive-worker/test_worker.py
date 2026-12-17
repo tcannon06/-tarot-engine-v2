@@ -28,6 +28,17 @@ class WorkerTests(unittest.TestCase):
             with patch.object(w.subprocess,"run",return_value=MagicMock(returncode=0,stdout=b"hidden")) as run:
                 self.assertEqual(w.run_silent(["fixture"]),b"hidden")
                 self.assertNotIn("TAROT_ARCHIVE_TOKEN",run.call_args.kwargs["env"])
+    def test_phase_cache_env_is_explicit_and_no_private_token(self):
+        with patch.dict("os.environ",{"TAROT_ARCHIVE_TOKEN":"fixture","TAROT_PROTECTED_EVIDENCE_MODE":"untrusted","TAROT_PROTECTED_EVIDENCE_PATH":"/untrusted"}):
+            with patch.object(w.subprocess,"run",return_value=MagicMock(returncode=0,stdout=b"hidden")) as run:
+                w.run_silent(["fixture"],evidence_mode="record",evidence_path=Path("/private/fixture"))
+                env=run.call_args.kwargs["env"]
+                self.assertNotIn("TAROT_ARCHIVE_TOKEN",env)
+                self.assertEqual(env["TAROT_PROTECTED_EVIDENCE_MODE"],"record")
+                self.assertEqual(env["TAROT_PROTECTED_EVIDENCE_PATH"],"/private/fixture")
+                w.run_silent(["fixture"])
+                self.assertNotIn("TAROT_PROTECTED_EVIDENCE_MODE",run.call_args.kwargs["env"])
+                with self.assertRaises(ValueError):w.run_silent(["fixture"],evidence_mode="record")
     def test_atomic_ref_and_readback(self):
         api=w.Api(w.PRIVATE,"synthetic");data=b'fixture';new="d"*40;tree="e"*40;files={"fixture.json":data}
         head=[self.ref,self.ref,new];calls=[]

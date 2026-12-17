@@ -1,6 +1,6 @@
 {
   "draw-v2/external_gate_v3.py": "f86bd42ed5baa49acb7d816004d2a427e9e2a8f3",
-  "draw-v2/protected_receipt_gate.py": "c83a8b582a9f19ee1d05bbecc0871f5cc8ceb77c",
+  "draw-v2/protected_receipt_gate.py": "17c1721182000da96fecc36ad31f53393e8c6d2c",
   "draw-v2/append_private_ledger.py": "fea032e61021c412f36979155ffd5c0004790165",
   "draw-v2/engine/bridge/private-completion.mjs": "df68648d0dae60c5791e0a0aed56834e0cb76147",
   "draw-v2/transport_gate.py": "0e6328f7ee3aa29a44821439ff37d46fcbc99cc3",
