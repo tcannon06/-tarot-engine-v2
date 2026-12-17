@@ -18,6 +18,9 @@ class FakePrivate:
     def read(self,path,ref):
         assert ref==self.ref
         return self.files[path]
+    def save_recovery(self,id,parent,path,data):
+        assert parent==self.ref
+        self.recovery=(id,path,data)
     def commit(self,parent,files):
         assert parent==self.ref
         self.files.update(files);self.ref=sha(encode(sorted(files)))[:40];return self.ref
@@ -41,8 +44,20 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(blob(raw),result["receiptBlob"])
         self.assertEqual(json.loads(raw)["trace"]["cardCount"],105)
         self.assertNotIn("trace",result)
+        self.assertEqual(self.p.recovery[2],raw)
         with self.assertRaises(ValueError):
             capture(self.p,{**self.q,"privateCommit":self.p.head()},1,self.runner,self.source,{})
+        self.assertEqual(self.calls,1)
+    def test_main_commit_failure_preserves_original(self):
+        commit=self.p.commit
+        def fail_after_reservation(parent,files):
+            if any(p.endswith("/receipt.json") for p in files):raise OSError("simulated storage failure")
+            return commit(parent,files)
+        self.p.commit=fail_after_reservation
+        with self.assertRaises(OSError):capture(self.p,self.q,1,self.runner,self.source,{})
+        self.assertEqual(self.calls,1)
+        self.assertEqual(json.loads(self.p.recovery[2])["trace"]["cardCount"],105)
+        with self.assertRaises(ValueError):capture(self.p,{**self.q,"privateCommit":self.p.head()},1,self.runner,self.source,{})
         self.assertEqual(self.calls,1)
     def test_bad_registration_never_draws(self):
         with self.assertRaises(ValueError):

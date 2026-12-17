@@ -13,6 +13,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 import urllib.parse
 import urllib.request
+import urllib.error
+import time
 
 PUBLIC="tcannon06/-tarot-engine-v2"
 PRIVATE="tcannon06/tarot-log"
@@ -67,6 +69,26 @@ class Api:
         if f.get("encoding")!="base64":f=self.call("git/blobs/"+f["sha"])
         data=base64.b64decode(f["content"]);require(blob(data)==f["sha"],"File blob mismatch")
         return data
+    def save_recovery(self,id,parent,path,data):
+        require(self.repo==PRIVATE and ID.fullmatch(id),"Private recovery only")
+        ref="heads/recovery/direct-"+id
+        # Write exact bytes to a private immutable recovery ref before main update.
+        for attempt in range(5):
+            try:
+                o=self.call("git/blobs","POST",{"content":base64.b64encode(data).decode(),"encoding":"base64"})
+                require(o["sha"]==blob(data),"Recovery blob mismatch")
+                prior=self.call("git/commits/"+parent)
+                tree=self.call("git/trees","POST",{"base_tree":prior["tree"]["sha"],"tree":[{"path":path,"mode":"100644","type":"blob","sha":o["sha"]}]})
+                c=self.call("git/commits","POST",{"message":"Preserve original private capture for recovery","tree":tree["sha"],"parents":[parent]})
+                try:self.call("git/refs","POST",{"ref":"refs/"+ref,"sha":c["sha"]})
+                except urllib.error.HTTPError as e:
+                    if e.code!=422:raise
+                existing=self.call("git/ref/"+ref)["object"]["sha"]
+                require(self.read(path,existing)==data,"Recovery ref differs; never overwrite")
+                return existing
+            except (OSError,ValueError,KeyError):
+                if attempt==4:raise
+                time.sleep(2**attempt)
     def commit(self,parent,files):
         require(self.head()==parent,"Private archive advanced; recover, do not overwrite")
         prior=self.call("git/commits/"+parent);entries=[]

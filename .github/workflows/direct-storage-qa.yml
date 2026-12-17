@@ -1,0 +1,23 @@
+name: Direct private storage integration QA
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+concurrency:
+  group: protected-private-archive
+  cancel-in-progress: false
+jobs:
+  qa:
+    if: github.repository == 'tcannon06/-tarot-engine-v2' && github.actor == 'tcannon06' && github.event.issue.author_association == 'OWNER' && github.event.issue.title == 'Tarot direct storage synthetic QA'
+    runs-on: ubuntu-latest
+    environment: draw-authorization
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 protected-archive-worker/direct_storage_qa.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAROT_ARCHIVE_TOKEN: ${{ secrets.TAROT_ARCHIVE_TOKEN }}

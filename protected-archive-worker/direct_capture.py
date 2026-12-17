@@ -6,6 +6,8 @@ import hashlib
 import importlib.util
 import json
 import re
+import time
+import urllib.error
 from pathlib import Path
 
 ID = re.compile(r"D2-[0-9a-f]{32}")
@@ -33,7 +35,17 @@ def load_runner(root):
     spec.loader.exec_module(runner)
     return runner, path.read_text()
 
-def capture(private, request, issue_number, runner, source, github):
+def retry_read(fn):
+    for i in range(5):
+        try:return fn()
+        except (OSError,ValueError,KeyError):
+            if i==4:raise
+            time.sleep(2**i)
+
+def check(ok):
+    if not ok:raise ValueError("Readback mismatch")
+
+def capture(private, request, issue_number, runner, source, github, progress=lambda phase:None):
     """Private API implements head/read/commit; commit must be leased and read back.
     A durable executing state is written before RNG. Any interruption blocks
     subsequent draws until the original ID is reconciled. No automatic retries.
@@ -66,18 +78,24 @@ def capture(private, request, issue_number, runner, source, github):
     reservation=encode({"id":id,"issueNumber":issue_number,"registrationBlob":blob(raw),
                         "github":github,"state":"executing"})
     entry.update(state="executing",issueNumber=issue_number,reservationBlob=blob(reservation))
+    progress("reservation_write")
     reserved=private.commit(parent,{registry_path:encode(registry),reservation_path:reservation})
-    require(private.head()==reserved and private.read(reservation_path,reserved)==reservation,
-            "Reservation not durable")
+    progress("reservation_readback")
+    retry_read(lambda:check(private.head()==reserved and private.read(reservation_path,reserved)==reservation))
+    progress("rng")
     trace=runner.trace({"id":id,"mode":"primary"})
+    progress("receipt_serialization")
     receipt=encode({"trace":trace,"executionOutput":runner.compact(trace),"pythonCode":source,
                     "deckSource":source,"metadata":{"id":id,"mode":"primary","synthetic":False,
                     "transport":TRANSPORT,"runnerBlob":PIN,"registrationBlob":blob(raw),
                     "reservationBlob":blob(reservation),"github":github}})
     path=f"draw-v2/direct-captures/{id}/receipt.json"
+    progress("private_recovery_write")
+    private.save_recovery(id,reserved,path,receipt)
+    progress("receipt_commit")
     entry.update(state="failed_preserved" if trace["failed"] else "captured",receiptBlob=blob(receipt))
     committed=private.commit(reserved,{registry_path:encode(registry),path:receipt})
-    require(private.head()==committed and private.read(path,committed)==receipt,
-            "Receipt readback failed; no redraw")
+    progress("receipt_readback")
+    retry_read(lambda:check(private.head()==committed and private.read(path,committed)==receipt))
     return {"id":id,"privateCommit":committed,"receiptBlob":blob(receipt),
             "receiptSha256":sha(receipt),"state":entry["state"]}
