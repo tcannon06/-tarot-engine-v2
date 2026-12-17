@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'security-qa/**'
+      - 'production/**'
+      - 'git-production.mjs'
+      - '.github/workflows/production-tracking.yml'
       - '.github/workflows/security-regression.yml'
   workflow_dispatch:
 permissions:
@@ -14,6 +17,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Reject legacy plaintext production paths
+        run: |
+          test -z "$(git ls-files production/ git-production.mjs .github/workflows/production-tracking.yml)"
       - name: Synthetic security fixtures only
         run: |
           python3 -m unittest discover -s security-qa -p 'test_*.py' -v
