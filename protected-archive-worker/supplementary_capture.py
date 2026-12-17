@@ -52,6 +52,27 @@ def questions(rows):
         result.append({"position":j,"question":p["question"]})
     return result
 
+# Immutable catalog from before the unapproved new-question submissions.
+# Contains only existing definitions and explicitly approved fixed variants.
+APPROVAL_BASELINE="ee3f926031f2e5c51ec8c56f87248ab876abc2b6"
+
+def require_question_approval(d,legacy):
+    """Check exact question version; a topic/draw request is not approval."""
+    require(d.get("questionApproval") not in ("pending_explicit_user_approval","not_obtained"),
+            "Question approval pending")
+    prior=legacy.get(d["spread"])
+    if prior is not None and not prior.get("requiresVersionResolution") and not prior.get("dateSpecific"):
+        if (questions(d["positions"])==questions(prior["positions"])
+                and d["cardCount"]==prior["cardCount"] and d["source"]==prior["source"]):
+            return
+    a=d.get("questionApprovalEvidence")
+    require(isinstance(a,dict) and a.get("kind")=="explicit_user_question_approval"
+            and a.get("spread")==d["spread"] and a.get("positions")==questions(d["positions"])
+            and isinstance(a.get("approvalMessage"),str) and a["approvalMessage"].strip()
+            and isinstance(a.get("proposalMessage"),str) and a["proposalMessage"].strip()
+            and isinstance(a.get("approvedAt"),str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T.+(?:[+-]\d{2}:\d{2}|Z)",a["approvedAt"]),
+            "Exact new or changed questions require explicit approval evidence")
+
 def absent(call):
     try:call()
     except urllib.error.HTTPError as e:
@@ -70,12 +91,15 @@ def prepare(reg,private,ref,deck,registry,active):
         raw=private.read(CATALOG,ref)
         require(blob(raw)==reg["catalogBlob"],"Definition catalog mismatch")
         catalog=json.loads(raw);defs={d["spread"]:d for d in catalog["spreads"]}
+        baseline=json.loads(private.read(CATALOG,APPROVAL_BASELINE))
+        legacy={d["spread"]:d for d in baseline["spreads"]}
         require(len(defs)==len(catalog["spreads"]),"Duplicate definition")
         for i,s in enumerate(selected,1):
             d=defs[s["spread"]]
             require(not d.get("requiresVersionResolution") and not d.get("dateSpecific"),"Resolve variant before capture")
             require(s["positions"]==questions(d["positions"]) and len(s["positions"])==d["cardCount"],"Wrong definition")
             require(s["definitionSource"]==d["source"],"Definition source mismatch")
+            require_question_approval(d,legacy)
             plan.append({"spread":s["spread"],"deckSession":rid+"-D"+str(i),
                          "positions":s["positions"],"remaining":list(deck)})
     else:
