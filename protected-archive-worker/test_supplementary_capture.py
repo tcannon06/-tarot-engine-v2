@@ -5,7 +5,7 @@ import urllib.error
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 from types import SimpleNamespace
-from supplementary_capture import capture, prepare, parse, draw_trace, REGISTRY, CATALOG, ACTIVE, LEGACY_INDEX, TRANSPORT, blob, sha, encode
+from supplementary_capture import capture, prepare, parse, draw_trace, REGISTRY, CATALOG, ACTIVE, LEGACY_INDEX, TRANSPORT, APPROVAL_BASELINE, blob, sha, encode
 from direct_capture import PIN, load_runner
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -19,9 +19,10 @@ class FakeRng:
     def sample(self,remaining,n):self.samples+=1;return list(remaining[:n])
     def getrandbits(self,n):self.bits+=1;return self.bits%2
 class FakeGit:
-    def __init__(self,files):self.ref=REF;self.files=files;self.writes=0;self.saved=None
+    def __init__(self,files):self.ref=REF;self.files=files;self.writes=0;self.saved=None;self.baseline=files[CATALOG]
     def head(self):return self.ref
     def read(self,path,ref):
+        if ref==APPROVAL_BASELINE and path==CATALOG:return self.baseline
         assert self.ref==ref
         if path not in self.files:raise urllib.error.HTTPError(path,404,"absent",{},None)
         return self.files[path]
@@ -63,6 +64,41 @@ class Tests(unittest.TestCase):
         self.factory.assert_called_once()
     def test_question_mismatch_stops_before_rng(self):
         self.reg["spreads"][0]["positions"]=[{"position":1,"question":"Changed?"}]
+        self.refresh()
+        with self.assertRaises(ValueError):self.invoke()
+        self.factory.assert_not_called();self.assertEqual(self.git.writes,0)
+    def new_definition_fixture(self,approved=False):
+        self.definition={"spread":"NEW02","positions":self.pos,"cardCount":2,"source":{"fixture":"new"}}
+        if approved:
+            self.definition["questionApprovalEvidence"]={"kind":"explicit_user_question_approval","spread":"NEW02",
+                "positions":self.pos,"proposalMessage":"Synthetic exact questions shown","approvalMessage":"Approved",
+                "approvedAt":"2000-01-01T00:00:00+00:00"}
+        raw=encode({"spreads":[self.definition]})
+        self.reg["catalogBlob"]=blob(raw)
+        self.reg["spreads"]=[{"spread":"NEW02","positions":self.pos,"definitionSource":self.definition["source"]}]
+        self.files[CATALOG]=raw
+        self.refresh()
+        self.git.baseline=encode({"spreads":[]})
+    def test_new_questions_unapproved_stop_before_reservation(self):
+        self.new_definition_fixture()
+        with self.assertRaises(ValueError):self.invoke()
+        self.factory.assert_not_called();self.assertEqual(self.git.writes,0)
+    def test_new_questions_exactly_approved(self):
+        self.new_definition_fixture(approved=True)
+        self.assertEqual(self.invoke()["state"],"captured")
+        self.factory.assert_called_once()
+    def test_edited_questions_require_fresh_approval(self):
+        self.new_definition_fixture(approved=True)
+        changed=[{"position":1,"question":"Edited fixture?"},{"position":2,"question":"Second fixture?"}]
+        self.definition["positions"]=changed
+        self.reg["spreads"][0]["positions"]=changed
+        raw=encode({"spreads":[self.definition]});self.files[CATALOG]=raw;self.reg["catalogBlob"]=blob(raw)
+        self.refresh();self.git.baseline=encode({"spreads":[]})
+        with self.assertRaises(ValueError):self.invoke()
+        self.factory.assert_not_called();self.assertEqual(self.git.writes,0)
+    def test_pending_approval_even_if_legacy(self):
+        self.definition["questionApproval"]="pending_explicit_user_approval"
+        raw=encode({"spreads":[self.definition]});self.files[CATALOG]=raw;self.reg["catalogBlob"]=blob(raw)
         self.refresh()
         with self.assertRaises(ValueError):self.invoke()
         self.factory.assert_not_called();self.assertEqual(self.git.writes,0)
