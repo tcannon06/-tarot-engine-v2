@@ -10,5 +10,5 @@
   "draw-v2/engine/runtime.mjs": "2e72ce84284edd2ff0b0f08c7db15cb8ee5f839f",
   "draw-v2/engine/production/config/TRACK105-v1.json": "46f098cf1ccfd98462d6d0ba8dc92f5bd9781d00",
   "draw-v2/external_gate.py": "10934832fc25380fdf5c8ed6cdfc747b66db72d0",
-  "draw-v2/direct_receipt_gate.py": "6b9504c75899a7189983dde17504762c4550e834"
+  "draw-v2/direct_receipt_gate.py": "915ea24f0192e4f6411358004cf260bc2be2e4ed"
 }
