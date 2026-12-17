@@ -174,7 +174,20 @@ def process(q,private):
             original=private.read(f"draw-v2/registrations/{id}/registration.json",ref)
             require(json.loads(original)==registration,"Original direct registration changed")
             require(blob(original)==receipt_json["metadata"]["registrationBlob"],"Direct registration digest mismatch")
-            reservation=private.read(f"draw-v2/direct-captures/{id}/reservation.json",ref)
+            meta=receipt_json["metadata"]
+            reservation_name="reservation.json"
+            if "recoveryAuthorizationBlob" in meta:
+                prefix=f"draw-v2/direct-captures/{id}/"
+                authorization=private.read(prefix+"recovery-authorization.json",ref)
+                require(blob(authorization)==state["recoveryAuthorizationBlob"]==meta["recoveryAuthorizationBlob"],"Recovery authorization mismatch")
+                auth=json.loads(authorization)
+                require(auth["id"]==id and auth["registrationBlob"]==blob(original)
+                        and auth["originalReservationBlob"]==state["originalReservationBlob"]==meta["originalReservationBlob"]
+                        and auth["pins"]==state["recoveryPins"],"Recovery provenance mismatch")
+                require(blob(private.read(prefix+"reservation.json",ref))==auth["originalReservationBlob"]
+                        and blob(private.read(prefix+"failure-observation.json",ref))==auth["failureObservationBlob"],"Original failure history changed")
+                reservation_name="reservation-recovery.json"
+            reservation=private.read(f"draw-v2/direct-captures/{id}/"+reservation_name,ref)
             require(blob(reservation)==state["reservationBlob"]==receipt_json["metadata"]["reservationBlob"],"Direct reservation digest mismatch")
             require(json.loads(reservation)["github"]==receipt_json["metadata"]["github"],"Direct reservation context mismatch")
             require(private.read(f"draw-v2/direct-captures/{id}/receipt.json",ref)==receipt.read_bytes(),"Staged receipt differs from private original")
