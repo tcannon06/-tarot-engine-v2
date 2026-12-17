@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -105,6 +106,14 @@ class IsolatedWorkerTest(unittest.TestCase):
         inv=w.inventory(self.root)
         self.assertEqual(inv["reservations"],{self.id})
         self.assertFalse(inv["captures"])
+
+    def test_owner_activation_and_main_protection_required(self):
+        with patch.dict(os.environ,{"PROTECTED_DRAW_V3_PRIMARY_ENABLED":"","GITHUB_SHA":"a"*40}):
+            self.assertFalse(w.primary_enabled(lambda:self.fail("Network must not be called when disabled")))
+        with patch.dict(os.environ,{"PROTECTED_DRAW_V3_PRIMARY_ENABLED":"true","GITHUB_SHA":"a"*40}):
+            self.assertFalse(w.primary_enabled(lambda:{"protected":False,"commit":{"sha":"a"*40}}))
+            self.assertFalse(w.primary_enabled(lambda:{"protected":True,"commit":{"sha":"b"*40}}))
+            self.assertTrue(w.primary_enabled(lambda:{"protected":True,"commit":{"sha":"a"*40}}))
 
     def test_foreign_executable_data_ref_rejected(self):
         (self.root/"malicious.py").write_text("this must never be executed")

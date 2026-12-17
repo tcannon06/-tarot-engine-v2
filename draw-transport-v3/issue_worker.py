@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 from pathlib import Path
 
 REPO = "tcannon06/-tarot-engine-v2"
@@ -138,6 +139,19 @@ def process(root, event, recovery, *, primary_allowed=False):
                     shutil.copyfile(p, dest)
             git(root, "worktree", "remove", "--force", str(data))
 
+def primary_enabled(fetch=None):
+    # Repository variable is owner-configurable once, not a per-reading approval.
+    if os.environ.get("PROTECTED_DRAW_V3_PRIMARY_ENABLED") != "true":
+        return False
+    if fetch is None:
+        def fetch():
+            url="https://api.github.com/repos/"+REPO+"/branches/main"
+            req=urllib.request.Request(url,headers={"Accept":"application/vnd.github+json","User-Agent":"tarot-protected-draw"})
+            with urllib.request.urlopen(req,timeout=15) as response:
+                return json.load(response)
+    branch=fetch()
+    return branch.get("protected") is True and branch.get("commit",{}).get("sha")==os.environ.get("GITHUB_SHA")
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--event", required=True)
@@ -149,7 +163,10 @@ def main():
             and os.environ.get("GITHUB_EVENT_NAME") == "issues"
             and os.environ.get("GITHUB_REF") == "refs/heads/main"
             and bool(os.environ.get("GITHUB_RUN_ID")), "Not the protected GitHub issue workflow")
-    print(process(a.root, json.loads(Path(a.event).read_bytes()), a.recovery, primary_allowed=True))
+    event=json.loads(Path(a.event).read_bytes())
+    q,_,_=event_request(event)
+    allow=primary_enabled() if q["mode"]=="primary" else False
+    print(process(a.root, event, a.recovery, primary_allowed=allow))
 
 if __name__ == "__main__":
     main()

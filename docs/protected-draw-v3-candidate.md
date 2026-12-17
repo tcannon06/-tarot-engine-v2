@@ -22,3 +22,6 @@ Local unit tests use a temporary bare Git remote, fixture-only card sequences, e
 
 ## Boundaries
 The public workflow sees the owner's account, not independently authenticated chat intent. Automatic reconciliation exposes unaccounted executions but cannot independently prove a user requested each ID or that every result was displayed. A privileged owner can still change GitHub settings. No claim of absolute tamper prevention. Do not activate until separate controls and private integration are verified.
+
+## Integration update
+Primary V3 is disabled by default even when the workflow is on main. It requires the owner-configurable repository variable `PROTECTED_DRAW_V3_PRIMARY_ENABLED=true` AND a live check that main is protected and still points at the workflow's execution commit. Keep the variable absent during synthetic activation. This does not replace proper branch rules or enforce independent chat authorization. It avoids a live cutover merely by merging the candidate. No archive secret is needed for this stage.
