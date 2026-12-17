@@ -7,6 +7,9 @@ permissions:
   actions: read
 jobs:
   complete:
+    concurrency:
+      group: protected-private-archive
+      cancel-in-progress: false
     if: github.repository == 'tcannon06/-tarot-engine-v2' && github.actor == 'tcannon06' && github.event.issue.author_association == 'OWNER' && startsWith(github.event.issue.title, 'Tarot processing request D2-') && vars.PROTECTED_ARCHIVE_WORKER_ENABLED == 'true'
     environment: draw-authorization
     runs-on: ubuntu-latest
