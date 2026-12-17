@@ -156,8 +156,15 @@ def context(public):
     b=public.call("branches/main")
     require(b["protected"] is True and b["commit"]["sha"]==os.environ.get("GITHUB_SHA"),"Protected code must be current")
 
-def run_silent(args):
+def run_silent(args,*,evidence_mode=None,evidence_path=None):
     env=os.environ.copy();env.pop("TAROT_ARCHIVE_TOKEN",None)
+    for k in ("TAROT_PROTECTED_EVIDENCE_MODE","TAROT_PROTECTED_EVIDENCE_PATH"):
+        env.pop(k,None)
+    require(bool(evidence_mode)==bool(evidence_path),"Incomplete evidence cache arguments")
+    if evidence_mode:
+        require(evidence_mode in ("record","replay"),"Invalid evidence cache phase")
+        env["TAROT_PROTECTED_EVIDENCE_MODE"]=evidence_mode
+        env["TAROT_PROTECTED_EVIDENCE_PATH"]=str(evidence_path)
     r=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False,env=env)
     require(r.returncode==0,"Private processing command failed; no redraw")
     return r.stdout
@@ -233,13 +240,19 @@ def process(q,private):
         for path,data in read_many(private,dependent,ref).items():put(path,data)
         # All substantive inputs and outputs stay inside the restricted temp directory.
         out=Path(tmp)/"completion";db=Path(tmp)/"qa.sqlite";delta=Path(tmp)/"delta"
+        cache_args={};replay_args={}
+        if registration.get("transport")=="protected-direct-private-v4" and not recovering:
+            put("draw-v2/evidence_cache.py",(SELF/"evidence_cache.py").read_bytes())
+            evidence_path=Path(tmp)/"verified-external-evidence.json"
+            cache_args={"evidence_mode":"record","evidence_path":evidence_path}
+            replay_args={"evidence_mode":"replay","evidence_path":evidence_path}
         run_silent(["node",str(root/"draw-v2/engine/bridge/private-completion.mjs"),"primary-worker","complete",str(receipt),
-                    str(root/"draw-v2/engine/production/config/TRACK105-v1.json"),str(reg),str(out),str(db),str(sub),str(registry)])
+                    str(root/"draw-v2/engine/production/config/TRACK105-v1.json"),str(reg),str(out),str(db),str(sub),str(registry)],**cache_args)
         archive=out/"archive.json";ap=f"readings/{date}/{id}.json";data=archive.read_bytes();a=json.loads(data)
         require(a["id"]==id and a["historicalLedgerEligible"] is True and a["externalVerification"]["receiptProvenance"] in ("protected_job_log_v1","protected_direct_job_log_v4"),"Completion proof wrong")
         put(ap,data)
         run_silent(["python3",str(root/"draw-v2/append_private_ledger.py"),"--root",str(root),"--archive",ap,"--archive-blob",blob(data),
-                    "--out",str(delta),"--checkpoint",cp,"--receipt",str(receipt),"--protected-worker"])
+                    "--out",str(delta),"--checkpoint",cp,"--receipt",str(receipt),"--protected-worker"],**replay_args)
         files={str(p.relative_to(delta)):p.read_bytes() for p in delta.rglob("*") if p.is_file()};files[ap]=data
         expected={registry_path,ap,f"data/reading-ledger-v2/segments/{date}/{id}.json",
                   "data/reading-ledger-v2/manifest.json","data/analytics-v1/retrieval-index.json",
