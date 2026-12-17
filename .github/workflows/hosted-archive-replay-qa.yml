@@ -1,0 +1,27 @@
+name: Hosted synthetic private archival QA
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  replay:
+    if: github.repository == 'tcannon06/-tarot-engine-v2' && github.ref == 'refs/heads/main' && github.actor == 'tcannon06' && github.event.issue.author_association == 'OWNER' && github.event.issue.title == 'Tarot hosted synthetic archival QA'
+    environment: draw-authorization
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Worker orchestration regression without credentials
+        run: python3 -m unittest discover -s protected-archive-worker -p test_worker.py -v
+      - name: Replay fixed synthetic fixture and archive only to separate QA branch
+        env:
+          PUBLIC_TOKEN: ${{ github.token }}
+          TAROT_ARCHIVE_TOKEN: ${{ secrets.TAROT_ARCHIVE_TOKEN }}
+        run: python3 protected-archive-worker/hosted_qa.py
