@@ -20,6 +20,8 @@ REF = "refs/remotes/origin/" + BRANCH
 ID = re.compile(r"D2-[0-9a-f]{32}")
 DATA = re.compile(r"draw-transport-v2/(requests|reservations|captures|issue-bindings)/(D2-[0-9a-f]{32})\.json")
 PIN = "9abfa14814e32d034bd51e65fef9e67a24006935"
+MARKER = "draw-transport-v3-data.json"
+MARKER_BYTES = b'{"schema":1,"kind":"opaque-draw-data-only"}\n'
 
 def require(ok, message):
     if not ok:
@@ -63,14 +65,20 @@ def event_request(event):
 def inventory(root):
     """Reject symlinks, executable blobs, foreign data, or incomplete inventories."""
     items = {k:set() for k in ("requests","reservations","captures","issue-bindings")}
+    marker_seen=False
     for line in git(root, "ls-tree", "-r", "-z", REF).split(b"\0"):
         if not line:
             continue
         meta, name = line.split(b"\t", 1)
-        mode, kind, _ = meta.split()
+        mode, kind, oid = meta.split()
+        if name.decode()==MARKER:
+            require(mode==b"100644" and kind==b"blob" and oid.decode()==blob(MARKER_BYTES),"Invalid data marker")
+            marker_seen=True
+            continue
         found = DATA.fullmatch(name.decode())
         require(mode == b"100644" and kind == b"blob" and found is not None, "Unexpected data-branch object")
         items[found[1]].add(found[2])
+    require(marker_seen,"Missing data-branch marker")
     require(items["requests"] == items["reservations"] == items["issue-bindings"]
             and items["captures"] <= items["reservations"], "Inconsistent data branch inventory")
     return items

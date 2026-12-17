@@ -28,7 +28,9 @@ class IsolatedWorkerTest(unittest.TestCase):
         cmd("git","-C",str(self.root),"config","user.email","qa@example.invalid")
         cmd("git","-C",str(self.root),"config","user.name","Isolated QA")
         cmd("git","-C",str(self.root),"remote","add","origin",str(self.remote))
-        cmd("git","-C",str(self.root),"commit","--allow-empty","-m","Empty fixture data")
+        (self.root/w.MARKER).write_bytes(w.MARKER_BYTES)
+        cmd("git","-C",str(self.root),"add",w.MARKER)
+        cmd("git","-C",str(self.root),"commit","-m","Data-only fixture")
         cmd("git","-C",str(self.root),"push","origin","HEAD:refs/heads/"+w.BRANCH)
         src=Path(__file__).resolve().parents[1]/"draw-transport-v2/runner.py"
         p=self.root/"draw-transport-v2/runner.py"

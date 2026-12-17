@@ -25,3 +25,5 @@ The public workflow sees the owner's account, not independently authenticated ch
 
 ## Integration update
 Primary V3 is disabled by default even when the workflow is on main. It requires the owner-configurable repository variable `PROTECTED_DRAW_V3_PRIMARY_ENABLED=true` AND a live check that main is protected and still points at the workflow's execution commit. Keep the variable absent during synthetic activation. This does not replace proper branch rules or enforce independent chat authorization. It avoids a live cutover merely by merging the candidate. No archive secret is needed for this stage.
+
+Remote QA initialization uses a data-only root marker `draw-transport-v3-data.json` with exact schema and kind bytes, instead of an empty tree. No executable files or archive credentials are permitted on this branch.
