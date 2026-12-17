@@ -59,6 +59,18 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(json.loads(self.p.recovery[2])["trace"]["cardCount"],105)
         with self.assertRaises(ValueError):capture(self.p,{**self.q,"privateCommit":self.p.head()},1,self.runner,self.source,{})
         self.assertEqual(self.calls,1)
+    def test_explicit_invalidated_prior_attempt(self):
+        old="D2-"+"2"*32
+        k=sha(("external-draw:"+old).encode())
+        path=f"draw-v2/direct-captures/{old}/invalidation.json"
+        failure=encode({"id":old,"receiptAvailable":False})
+        self.p.files[f"draw-v2/direct-captures/{old}/failure-observation.json"]=failure
+        self.p.files[path]=encode({"id":old,"state":"invalidated_unrecoverable","historicalLedgerEligible":False,"explicitUserRequest":"Exclude failed attempt","failureObservationBlob":blob(failure)})
+        reg=json.loads(self.p.files[REG])
+        reg["requests"][k]={"id":old,"state":"invalidated_unrecoverable","transport":TRANSPORT,"historicalLedgerEligible":False,"invalidationAuthorized":True,"invalidationPath":path,"failureObservationBlob":blob(failure)}
+        self.p.files[REG]=encode(reg)
+        self.assertEqual(capture(self.p,self.q,1,self.runner,self.source,{})["state"],"captured")
+        self.assertEqual(self.calls,1)
     def test_bad_registration_never_draws(self):
         with self.assertRaises(ValueError):
             capture(self.p,{**self.q,"registrationBlob":"0"*40},1,self.runner,self.source,{})
