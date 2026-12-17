@@ -1,0 +1,27 @@
+name: Protected direct private capture
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: protected-private-archive
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.repository == 'tcannon06/-tarot-engine-v2' && github.actor == 'tcannon06' && github.event.issue.author_association == 'OWNER' && startsWith(github.event.issue.title, 'Tarot direct request D2-') && vars.PROTECTED_DIRECT_CAPTURE_ENABLED == 'true'
+    environment: draw-authorization
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Capture directly to private Git
+        env:
+          PROTECTED_DIRECT_CAPTURE_ENABLED: ${{ vars.PROTECTED_DIRECT_CAPTURE_ENABLED }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TAROT_ARCHIVE_TOKEN: ${{ secrets.TAROT_ARCHIVE_TOKEN }}
+        run: python3 protected-archive-worker/direct_entry.py
