@@ -1,0 +1,17 @@
+{
+  "id": "D2-782a257497274c17a7032a34b83ef9f9",
+  "mode": "synthetic",
+  "requestBlob": "ff0b1c8d817c66dff9b0d36527e68cab814c62bd",
+  "requestSha256": "e582ba783aa34b7fa504e3542ac58ac3664348a167215a0e7adbc03a7bd00d79",
+  "runnerBlob": "9abfa14814e32d034bd51e65fef9e67a24006935",
+  "certificateSha256": "a839ae8d256b40a99526da3c61200737db59e0ebbc90596f05c8d3e9b5025ee3",
+  "state": "reserved",
+  "time": "2026-12-16T21:51:25.209393-08:00",
+  "github": {
+    "GITHUB_REPOSITORY": "tcannon06/-tarot-engine-v2",
+    "GITHUB_RUN_ID": "49987025593",
+    "GITHUB_RUN_ATTEMPT": "1",
+    "GITHUB_SHA": "5ce1ca55407ad1875a76ae9e0d3dddf023bc7779",
+    "GITHUB_WORKFLOW_REF": "tcannon06/-tarot-engine-v2/.github/workflows/protected-draw-v3.yml@refs/heads/main"
+  }
+}
