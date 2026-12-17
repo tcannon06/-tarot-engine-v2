@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import urllib.error
 from pathlib import Path
 from worker import Api, PUBLIC, PRIVATE, require, HEX
 from direct_capture import capture, load_runner, ID
@@ -27,6 +28,11 @@ def parse(event):
     return q,i["number"]
 
 def main():
+    phase="preflight"
+    def progress(value):
+        nonlocal phase
+        phase=value
+        print("Capture phase: "+phase,flush=True)
     try:
         require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")==PUBLIC
                 and os.environ.get("GITHUB_REF")=="refs/heads/main" and os.environ.get("GITHUB_WORKFLOW_REF")==WORKFLOW
@@ -44,10 +50,12 @@ def main():
             require(blob((root/path).read_bytes())==reg[key],"Registration code pin mismatch")
         runner,source=load_runner(Path(__file__).resolve().parent.parent)
         github={k:os.environ[k] for k in ("GITHUB_REPOSITORY","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","GITHUB_SHA","GITHUB_WORKFLOW_REF")}
-        result=capture(private,q,number,runner,source,github)
+        result=capture(private,q,number,runner,source,github,progress)
         print(json.dumps({"directReceiptEvidenceV4":result},separators=(",",":")))
         require(result["state"]=="captured","Failed capture preserved")
-    except Exception:
+    except Exception as e:
+        code=e.code if isinstance(e,urllib.error.HTTPError) else None
+        print(json.dumps({"captureFailure":{"phase":phase,"exceptionType":type(e).__name__,"httpStatus":code}}),flush=True)
         print("Direct capture stopped; reconcile original ID. No automatic redraw.")
         raise SystemExit(1)
 if __name__=="__main__":main()
