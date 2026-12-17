@@ -12,35 +12,60 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify protected code and private archive read/write on separate QA branch
+      - name: Diagnose protected archive credential against isolated QA branch
         env:
           PUBLIC_TOKEN: ${{ github.token }}
           ARCHIVE_TOKEN: ${{ secrets.TAROT_ARCHIVE_TOKEN }}
         run: |
           python3 - <<'PY'
-          import os, json, urllib.request
+          import os, json, urllib.request, urllib.error
+          stage='initialization'
+          def step(name, fn):
+              global stage
+              stage=name
+              val=fn()
+              print('PASS: '+name,flush=True)
+              return val
+          def check(ok):
+              if not ok:raise ValueError('check failed')
           def call(repo, path, token, method='GET', data=None):
               url='https://api.github.com/repos/'+repo+('/'+path if path else '')
               req=urllib.request.Request(url,method=method,data=json.dumps(data).encode() if data is not None else None,
-                  headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'tarot-archive-qa'})
-              with urllib.request.urlopen(req,timeout=20) as r:return json.load(r)
+                  headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json','User-Agent':'tarot-archive-qa'})
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self,*args,**kwargs):raise ValueError('unexpected redirect')
+              with urllib.request.build_opener(NoRedirect()).open(req,timeout=20) as resp:return json.load(resp)
           try:
-              b=call('tcannon06/-tarot-engine-v2','branches/main',os.environ['PUBLIC_TOKEN'])
-              assert b['protected'] is True and b['commit']['sha']==os.environ['GITHUB_SHA']
-              token=os.environ['ARCHIVE_TOKEN'];assert token
+              b=step('public_branch_metadata',lambda:call('tcannon06/-tarot-engine-v2','branches/main',os.environ['PUBLIC_TOKEN']))
+              step('public_branch_protected',lambda:check(b.get('protected') is True))
+              step('public_branch_head_matches_run',lambda:check(b['commit']['sha']==os.environ['GITHUB_SHA']))
+              token=os.environ.get('ARCHIVE_TOKEN','')
+              step('environment_secret_present',lambda:check(bool(token)))
               repo='tcannon06/tarot-log'
-              meta=call(repo,'',token);assert meta['private'] and meta['full_name']==repo
-              prev=call(repo,'git/ref/heads/main',token)['object']['sha']
-              parent=call(repo,'git/commits/'+prev,token)
-              run=str(int(os.environ['GITHUB_RUN_ID']));branch='qa/archive-credential-'+run
+              meta=step('private_repository_metadata',lambda:call(repo,'',token))
+              step('private_repository_identity',lambda:check(meta.get('private') is True and meta.get('full_name')==repo))
+              prev=step('private_main_ref_read',lambda:call(repo,'git/ref/heads/main',token))['object']['sha']
+              parent=step('private_parent_commit_read',lambda:call(repo,'git/commits/'+prev,token))
+              run=str(int(os.environ['GITHUB_RUN_ID']))+'-'+str(int(os.environ.get('GITHUB_RUN_ATTEMPT','1')))
+              branch='qa/archive-credential-'+run
               path='draw-v2/qa/credential-'+run+'.json'
               content=json.dumps({'kind':'credential-qa','synthetic':True,'historicalLedgerEligible':False,'liveDraws':0})
-              tree=call(repo,'git/trees',token,'POST',{'base_tree':parent['tree']['sha'],'tree':[{'path':path,'mode':'100644','type':'blob','content':content}]})
-              commit=call(repo,'git/commits',token,'POST',{'message':'Isolated credential QA; no historical write','tree':tree['sha'],'parents':[prev]})
-              call(repo,'git/refs',token,'POST',{'ref':'refs/heads/'+branch,'sha':commit['sha']})
-              assert call(repo,'git/ref/heads/'+branch,token)['object']['sha']==commit['sha']
-              assert call(repo,'git/ref/heads/main',token)['object']['sha']==prev
+              tree=step('private_tree_write',lambda:call(repo,'git/trees',token,'POST',{'base_tree':parent['tree']['sha'],'tree':[{'path':path,'mode':'100644','type':'blob','content':content}]}))
+              commit=step('private_commit_write',lambda:call(repo,'git/commits',token,'POST',{'message':'Isolated credential QA; no historical write','tree':tree['sha'],'parents':[prev]}))
+              step('private_qa_ref_create',lambda:call(repo,'git/refs',token,'POST',{'ref':'refs/heads/'+branch,'sha':commit['sha']}))
+              ref=step('private_qa_ref_readback',lambda:call(repo,'git/ref/heads/'+branch,token))
+              step('private_qa_ref_exact',lambda:check(ref['object']['sha']==commit['sha']))
+              actual=step('private_main_ref_readback',lambda:call(repo,'git/ref/heads/main',token))
+              step('private_main_unchanged',lambda:check(actual['object']['sha']==prev))
+          except urllib.error.HTTPError as exc:
+              # Only fixed stage names and numeric HTTP status are printed.
+              print('FAIL: '+stage+' HTTP '+str(int(exc.code)),flush=True)
+              raise SystemExit(1)
+          except (urllib.error.URLError,TimeoutError):
+              print('FAIL: '+stage+' network_error',flush=True)
+              raise SystemExit(1)
           except Exception:
-              raise SystemExit('Protected archive credential verification failed')
+              print('FAIL: '+stage+' validation_or_response_error',flush=True)
+              raise SystemExit(1)
           print('Protected archive credential QA passed: isolated branch read/write only; main unchanged; zero live draws.')
           PY
