@@ -1,0 +1,33 @@
+name: Private archive credential verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/archive-access-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tcannon06/-tarot-engine-v2' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify archive access without reading or writing reading records
+        env:
+          ARCHIVE_TOKEN: ${{ secrets.TAROT_ARCHIVE_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request
+          token=os.environ.get('ARCHIVE_TOKEN','')
+          if not token: raise SystemExit('Archive credential missing')
+          def get(path):
+              req=urllib.request.Request('https://api.github.com/repos/tcannon06/tarot-log'+path,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','User-Agent':'tarot-archive-qa'})
+              with urllib.request.urlopen(req,timeout=20) as r: return json.load(r)
+          repo=get('')
+          assert repo['private'] is True
+          assert repo['full_name']=='tcannon06/tarot-log'
+          ref=get('/git/ref/heads/main')
+          assert len(ref['object']['sha'])==40
+          print('Private archive metadata and branch read verified; no reading records accessed.')
+          PY
