@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 PUBLIC="tcannon06/-tarot-engine-v2"
 PRIVATE="tcannon06/tarot-log"
@@ -49,6 +50,21 @@ def event_request(event):
 class CommitHeadReadbackError(ValueError): pass
 class CommitFileReadbackError(ValueError): pass
 class CommitConcurrentHeadError(ValueError): pass
+
+# Limit independent GET concurrency; keep all mutating requests serialized.
+READ_WORKERS=4
+
+def parallel_reads(fn,items):
+    items=list(items)
+    if len(items)<=1:return [fn(item) for item in items]
+    with ThreadPoolExecutor(max_workers=min(READ_WORKERS,len(items))) as pool:
+        return list(pool.map(fn,items))
+
+def read_many(private,paths,ref):
+    # One read per distinct immutable path per phase, preserving input order.
+    require(HEX.fullmatch(ref),"Immutable commit required")
+    unique=list(dict.fromkeys(paths))
+    return dict(zip(unique,parallel_reads(lambda path:private.read(path,ref),unique)))
 
 class Api:
     def __init__(self,repo,token):
@@ -95,11 +111,15 @@ class Api:
                 time.sleep(2**attempt)
     def commit(self,parent,files):
         require(self.head()==parent,"Private archive advanced; recover, do not overwrite")
-        prior=self.call("git/commits/"+parent);entries=[]
+        prior=self.call("git/commits/"+parent);entries=[];staged={}
         for path,data in files.items():
-            o=self.call("git/blobs","POST",{"content":base64.b64encode(data).decode(),"encoding":"base64"})
-            require(o["sha"]==blob(data),"Written blob mismatch")
-            entries.append({"path":path,"mode":"100644","type":"blob","sha":o["sha"]})
+            # Identical bytes can share one Git blob. Keep POST/PATCH serial to
+            # avoid bursts of mutating REST requests and ambiguous write retries.
+            if data not in staged:
+                o=self.call("git/blobs","POST",{"content":base64.b64encode(data).decode(),"encoding":"base64"})
+                require(o["sha"]==blob(data),"Written blob mismatch")
+                staged[data]=o["sha"]
+            entries.append({"path":path,"mode":"100644","type":"blob","sha":staged[data]})
         tree=self.call("git/trees","POST",{"base_tree":prior["tree"]["sha"],"tree":entries})
         c=self.call("git/commits","POST",{"message":"Complete verified protected reading atomically","tree":tree["sha"],"parents":[parent]})
         require(self.head()==parent,"Private archive changed during staging")
@@ -116,14 +136,16 @@ class Api:
                 if observed!=parent:raise CommitConcurrentHeadError("Private archive advanced after publication")
                 if attempt==4:raise CommitHeadReadbackError("Atomic commit head not confirmed")
             time.sleep(2**attempt)
-        for p,data in files.items():
+        def confirm(item):
+            p,data=item
             for attempt in range(5):
                 try:
-                    if self.read(p,c["sha"])==data:break
+                    if self.read(p,c["sha"])==data:return
                 except (OSError,ValueError,KeyError):
                     pass
                 if attempt==4:raise CommitFileReadbackError("Atomic file readback not confirmed")
                 time.sleep(2**attempt)
+        parallel_reads(confirm,files.items())
         return c["sha"]
 
 def context(public):
@@ -160,46 +182,55 @@ def process(q,private):
         def put(path,data):
             p=root/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data);return p
         pins=json.loads((SELF/"private-pins.json").read_text())
+        registry_path="draw-v2/request-authorizations.json"
+        report_paths=("data/reading-ledger-v2/manifest.json","data/analytics-v1/retrieval-index.json","reports/latest-cumulative.json")
+        inputs=read_many(private,[*pins,*names,registry_path,*report_paths],ref)
         for path,pin in pins.items():
-            data=private.read(path,ref);require(blob(data)==pin,"Private engine/config differs from reviewed pins");put(path,data)
+            data=inputs[path];require(blob(data)==pin,"Private engine/config differs from reviewed pins");put(path,data)
         for path,k in names.items():
-            data=private.read(path,ref);require(blob(data)==manifest[k],"Private input blob changed");put(path,data)
+            data=inputs[path];require(blob(data)==manifest[k],"Private input blob changed");put(path,data)
         receipt=root/f"{src}/decrypted-exact.json";reg=root/f"draw-v2/registrations/{id}-final.json";sub=root/f"{src}/submission.json"
         receipt_json=json.loads(receipt.read_bytes()); require(receipt_json["trace"]["id"]==id and datetime.fromisoformat(receipt_json["trace"]["start"]).astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat()==date,"Receipt date or ID mismatch")
-        registry_path="draw-v2/request-authorizations.json";registry=put(registry_path,private.read(registry_path,ref))
+        registry=put(registry_path,inputs[registry_path])
         state=json.loads(registry.read_bytes())["requests"].get(json.loads(reg.read_bytes())["authorizationKey"],{})
         require(state.get("id")==id and state.get("state")=="captured","No captured authorization or already archived")
         registration=json.loads(reg.read_bytes())
         if registration.get("transport")=="protected-direct-private-v4":
-            original=private.read(f"draw-v2/registrations/{id}/registration.json",ref)
+            prefix=f"draw-v2/direct-captures/{id}/"
+            original_path=f"draw-v2/registrations/{id}/registration.json"
+            recovering="recoveryAuthorizationBlob" in receipt_json["metadata"]
+            reservation_name="reservation-recovery.json" if recovering else "reservation.json"
+            direct_paths=[original_path,prefix+reservation_name,prefix+"receipt.json"]
+            if recovering:direct_paths.extend([prefix+"recovery-authorization.json",prefix+"reservation.json",prefix+"failure-observation.json"])
+            direct=read_many(private,direct_paths,ref)
+            original=direct[original_path]
             require(json.loads(original)==registration,"Original direct registration changed")
             require(blob(original)==receipt_json["metadata"]["registrationBlob"],"Direct registration digest mismatch")
             meta=receipt_json["metadata"]
-            reservation_name="reservation.json"
-            if "recoveryAuthorizationBlob" in meta:
-                prefix=f"draw-v2/direct-captures/{id}/"
-                authorization=private.read(prefix+"recovery-authorization.json",ref)
+            if recovering:
+                authorization=direct[prefix+"recovery-authorization.json"]
                 require(blob(authorization)==state["recoveryAuthorizationBlob"]==meta["recoveryAuthorizationBlob"],"Recovery authorization mismatch")
                 auth=json.loads(authorization)
                 require(auth["id"]==id and auth["registrationBlob"]==blob(original)
                         and auth["originalReservationBlob"]==state["originalReservationBlob"]==meta["originalReservationBlob"]
                         and auth["pins"]==state["recoveryPins"],"Recovery provenance mismatch")
-                require(blob(private.read(prefix+"reservation.json",ref))==auth["originalReservationBlob"]
-                        and blob(private.read(prefix+"failure-observation.json",ref))==auth["failureObservationBlob"],"Original failure history changed")
-                reservation_name="reservation-recovery.json"
-            reservation=private.read(f"draw-v2/direct-captures/{id}/"+reservation_name,ref)
+                require(blob(direct[prefix+"reservation.json"])==auth["originalReservationBlob"]
+                        and blob(direct[prefix+"failure-observation.json"])==auth["failureObservationBlob"],"Original failure history changed")
+            reservation=direct[prefix+reservation_name]
             require(blob(reservation)==state["reservationBlob"]==receipt_json["metadata"]["reservationBlob"],"Direct reservation digest mismatch")
             require(json.loads(reservation)["github"]==receipt_json["metadata"]["github"],"Direct reservation context mismatch")
-            require(private.read(f"draw-v2/direct-captures/{id}/receipt.json",ref)==receipt.read_bytes(),"Staged receipt differs from private original")
-        for path in ("data/reading-ledger-v2/manifest.json","data/analytics-v1/retrieval-index.json","reports/latest-cumulative.json"):put(path,private.read(path,ref))
-        pointer=json.loads((root/"reports/latest-cumulative.json").read_bytes());cp=pointer["path"]
-        require(re.fullmatch(r"reports/cumulative-[A-Za-z0-9_-]+\.json",cp),"Invalid checkpoint path");put(cp,private.read(cp,ref))
-        ledger=json.loads((root/"data/reading-ledger-v2/manifest.json").read_bytes())
+            require(direct[prefix+"receipt.json"]==receipt.read_bytes(),"Staged receipt differs from private original")
+        for path in report_paths:put(path,inputs[path])
+        pointer=json.loads(inputs["reports/latest-cumulative.json"]);cp=pointer["path"]
+        require(re.fullmatch(r"reports/cumulative-[A-Za-z0-9_-]+\.json",cp),"Invalid checkpoint path")
+        ledger=json.loads(inputs["data/reading-ledger-v2/manifest.json"])
+        dependent=[cp]
         for seg in ledger["segments"]:
             path=seg["path"]
             if path.startswith(f"data/reading-ledger-v2/segments/{date}/"):
                 require(re.fullmatch(r"data/reading-ledger-v2/segments/\d{4}-\d{2}-\d{2}/[A-Za-z0-9_-]+\.json",path),"Bad segment path")
-                put(path,private.read(path,ref))
+                dependent.append(path)
+        for path,data in read_many(private,dependent,ref).items():put(path,data)
         # All substantive inputs and outputs stay inside the restricted temp directory.
         out=Path(tmp)/"completion";db=Path(tmp)/"qa.sqlite";delta=Path(tmp)/"delta"
         run_silent(["node",str(root/"draw-v2/engine/bridge/private-completion.mjs"),"primary-worker","complete",str(receipt),

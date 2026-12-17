@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from threading import Barrier, Lock
 from unittest.mock import patch,MagicMock
 import worker as w
 
@@ -91,6 +92,63 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(w.CommitFileReadbackError):api.commit(self.ref,{"fixture.json":data})
             self.assertEqual(read.call_count,5);self.assertEqual(sleep.call_count,4)
         self.assertEqual(sum(x[1]=="PATCH" for x in calls),1)
+    def test_read_many_deduplicates_and_runs_four_independent_reads_together(self):
+        api=MagicMock();barrier=Barrier(4,timeout=5);lock=Lock();seen=[]
+        def read(path,ref):
+            self.assertEqual(ref,self.ref)
+            with lock:seen.append(path)
+            barrier.wait()
+            return path.encode()
+        api.read.side_effect=read
+        self.assertEqual(w.read_many(api,["a","b","a","c","d"],self.ref),
+                         {p:p.encode() for p in "abcd"})
+        self.assertEqual(sorted(seen),list("abcd"))
+        self.assertEqual(api.read.call_count,4)
+    def test_read_many_failure_is_not_silently_ignored(self):
+        api=MagicMock()
+        def read(path,ref):
+            if path=="bad":raise ValueError("fixture failure")
+            return b"fixture"
+        api.read.side_effect=read
+        with self.assertRaisesRegex(ValueError,"fixture failure"):
+            w.read_many(api,["ok","bad"],self.ref)
+        with self.assertRaisesRegex(ValueError,"Immutable"):
+            w.read_many(api,["ok"],"main")
+    def test_eight_readbacks_parallel_single_patch_and_identical_blob_reuse(self):
+        api=w.Api(w.PRIVATE,"synthetic");new="d"*40;data=b"identical"
+        files={f"f{i}.json":data for i in range(8)}
+        heads=[self.ref,self.ref,new];calls=[];barrier=Barrier(4,timeout=5)
+        def call(path,method="GET",body=None):
+            calls.append((path,method,body))
+            if path=="git/ref/heads/main":return {"object":{"sha":heads.pop(0)}}
+            if path=="git/commits/"+self.ref:return {"tree":{"sha":"f"*40}}
+            if path=="git/blobs":return {"sha":w.blob(data)}
+            if path=="git/trees":
+                self.assertEqual(len(body["tree"]),8)
+                self.assertEqual(len(set(e["sha"] for e in body["tree"])),1)
+                return {"sha":"e"*40}
+            if path=="git/commits":return {"sha":new}
+            if path=="git/refs/heads/main":return {}
+            raise AssertionError(path)
+        def read(path,ref):
+            self.assertEqual(ref,new);barrier.wait();return data
+        with patch.object(api,"call",side_effect=call),patch.object(api,"read",side_effect=read) as reads:
+            self.assertEqual(api.commit(self.ref,files),new)
+            self.assertEqual(reads.call_count,8)
+        self.assertEqual(sum(x[0]=="git/blobs" for x in calls),1)
+        self.assertEqual(sum(x[1]=="PATCH" for x in calls),1)
+    def test_blob_failure_never_publishes(self):
+        api=w.Api(w.PRIVATE,"synthetic");calls=[]
+        def call(path,method="GET",body=None):
+            calls.append((path,method))
+            if path=="git/ref/heads/main":return {"object":{"sha":self.ref}}
+            if path=="git/commits/"+self.ref:return {"tree":{"sha":"f"*40}}
+            if path=="git/blobs":return {"sha":"0"*40}
+            raise AssertionError(path)
+        with patch.object(api,"call",side_effect=call):
+            with self.assertRaisesRegex(ValueError,"Written blob mismatch"):
+                api.commit(self.ref,{"f":b"fixture"})
+        self.assertFalse(any(m=="PATCH" for _,m in calls))
     def test_processing_only_prepares_eight_private_files(self):
         day="2000-01-01";src=f"execution-inventory/{day}/{self.id}";key="x"
         def b(x):return json.dumps(x).encode()
@@ -121,4 +179,6 @@ class WorkerTests(unittest.TestCase):
         ref,files=api.commit.call_args.args;self.assertEqual(ref,self.ref);self.assertEqual(len(files),8)
         self.assertIn(f"readings/{day}/{self.id}.json",files)
         self.assertNotIn(f"{src}/decrypted-exact.json",files)
+        self.assertEqual(api.read.call_count,len(sources))
+        self.assertEqual({c.args[0] for c in api.read.call_args_list},set(sources))
 if __name__=="__main__":unittest.main()
