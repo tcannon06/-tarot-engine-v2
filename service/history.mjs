@@ -34,7 +34,7 @@ export class History{
    // Dec 6-7 originals carry no batch: each original reading is its own session.
    const batch=r.batch??r.id;
    const row={batch,readingId:r.id,ledger,date:String(r.date).slice(0,10),time:r.time,timeExact:ISO.test(String(r.time))&&EXACT.has(precision),timePrecision:precision,
-    spread:r.spread,family:SPREAD_FAMILY(r.spread),position:r.position,question:r.question,card:r.card,orientation:ORIENT[r.orientation]??r.orientation,
+    spread:r.spread,family:SPREAD_FAMILY(r.spread),position:r.position,question:r.question,card:CANON(r.card),...(CANON(r.card)!==r.card?{cardAsRecorded:r.card}:{}),orientation:ORIENT[r.orientation]??r.orientation,
     theme:r.theme??null,eligible:!!r.eligible,adjusted:!!r.adjusted,score:Number.isInteger(r.score)?r.score:null,status:r.status,
     matrixVersion:r.matrixVersion??null,origin:r.origin};
    rows.push(row);
@@ -73,7 +73,7 @@ export class History{
   if(s){
    const archive=s.archive?this.#archiveRecords(s.archive):null;
    const spreads=this.#group(s.rows).map(g=>({spread:g.spread,version:g.spread,family:g.family,
-    positions:g.rows.map(r=>({position:r.position,question:r.question,card:r.card,orientation:r.orientation,score:r.score,eligible:r.eligible,adjusted:r.adjusted,theme:r.theme,
+    positions:g.rows.map(r=>({position:r.position,question:r.question,card:r.card,...(r.cardAsRecorded?{cardAsRecorded:r.cardAsRecorded}:{}),orientation:r.orientation,score:r.score,eligible:r.eligible,adjusted:r.adjusted,theme:r.theme,
      ...(details?this.#interp(archive,g.spread,r):{})})),...this.#metric(g.rows)}));
    return {id,source:'archive',scope:s.scope,ledger:s.ledger,date:s.date,time:s.time,timePrecision:s.timePrecision,timeExact:s.timeExact,timeNote:s.timeNote,
     archivePath:s.archive,positions:s.rows.length,spreads,metrics:{adjusted:this.#metric(s.rows,true),full:this.#metric(s.rows,false)},matrixVersions:[...new Set(s.rows.map(r=>r.matrixVersion))],
@@ -103,7 +103,7 @@ export class History{
  #interp(archive,spread,r){
   const p=archive?.map.get(spread+'#'+r.position);
   if(!p)return {interpretation:null};
-  const card=p.card??p.answer,ori=ORIENT[p.orientation]??p.orientation;
+  const card=CANON(p.card??p.answer),ori=ORIENT[p.orientation]??p.orientation;
   if(card!==r.card||(ori&&ori!==r.orientation))return {interpretation:null,archiveCardMismatch:{archiveCard:card,archiveOrientation:ori}};
   return {questionOverview:p.questionOverview??null,shortMeaning:p.shortMeaning??null,interpretation:p.interpretation??p.meaning??null,alternatives:p.alternatives??p.alternative??null};
  }
@@ -137,7 +137,7 @@ export class History{
    return {session:s.id,readingId:g.readingId,date:g.rows[0].date,time:g.rows[0].time,timePrecision:g.rows[0].timePrecision,timeExact:g.rows[0].timeExact,
     spread:g.spread,family:g.family,matrixVersions:[...new Set(g.rows.map(r=>r.matrixVersion))],scoringStatus:[...new Set(g.rows.map(r=>r.status))],
     stored:this.#metric(g.rows,adjusted),archivePath:s.archive,
-    positions:details?g.rows.map(r=>({position:r.position,question:r.question,card:r.card,orientation:r.orientation,score:r.score,eligible:r.eligible,adjusted:r.adjusted,theme:r.theme,
+    positions:details?g.rows.map(r=>({position:r.position,question:r.question,card:r.card,...(r.cardAsRecorded?{cardAsRecorded:r.cardAsRecorded}:{}),orientation:r.orientation,score:r.score,eligible:r.eligible,adjusted:r.adjusted,theme:r.theme,
      ...this.#interp(archive,g.spread,r)})):g.rows.map(r=>[r.position,r.card,r.orientation,r.score])};
   }).sort((a,b)=>String(a.time).localeCompare(String(b.time)));
   const versions=[...new Set(occ.map(o=>o.spread))];
@@ -178,18 +178,18 @@ export class History{
  // ---- card records (columnar) -------------------------------------------------------------
  cardRecords({from,to,scope='matt_primary',spread}={}){
   const x=this.index(),fam=spread?SPREAD_FAMILY(spread):null,exact=spread&&spread.toUpperCase()!==fam;
-  const fields=['session','deck','date','time','timeExact','spread','position','card','cardCanonical','orientation','eligible','adjusted','score','ledger'];
+  const fields=['session','deck','date','time','timeExact','spread','position','card','cardAsRecorded','orientation','eligible','adjusted','score','ledger'];
   const data=[];
   if(scope==='matt_primary'){
    for(const r of x.rows){if((from&&r.date<from)||(to&&r.date>to))continue;if(spread&&(exact?r.spread!==spread:r.family!==fam))continue;
-    data.push([r.batch,r.readingId,r.date,r.time,r.timeExact,r.spread,r.position,r.card,CANON(r.card),r.orientation,r.eligible,r.adjusted,r.score,r.ledger])}
+    data.push([r.batch,r.readingId,r.date,r.time,r.timeExact,r.spread,r.position,r.card,r.cardAsRecorded??r.card,r.orientation,r.eligible,r.adjusted,r.score,r.ledger])}
   }else for(const o of x.others.values()){
    if(o.scope!==scope||(from&&o.date<from)||(to&&o.date>to))continue;
    const a=JSON.parse(this.repo.read(o.path));
    for(const sp of a.spreads??a.records??[]){if(spread&&(exact?sp.spread!==spread:SPREAD_FAMILY(sp.spread)!==fam))continue;
-    for(const p of sp.positions??[])data.push([o.id,sp.deckSession??sp.readingId??(o.id+'|'+sp.spread),o.date,a.timestamp??a.time??null,false,sp.spread,p.position,p.card,CANON(p.card),ORIENT[p.orientation]??p.orientation,null,null,p.score??null,'archive'])}
+    for(const p of sp.positions??[])data.push([o.id,sp.deckSession??sp.readingId??(o.id+'|'+sp.spread),o.date,a.timestamp??a.time??null,false,sp.spread,p.position,CANON(p.card),p.card,ORIENT[p.orientation]??p.orientation,null,null,p.score??null,'archive'])}
   }
-  return {scope,fields,count:data.length,records:data,cardNameNote:'card = as recorded; cardCanonical = standard RWS name ("The Moon" -> "Moon", "Judgement" -> "Judgment").',randomization:'Each deck = one spread instance (field "deck"): drawn without replacement from a fresh 78-card RWS deck, orientations independent 50/50. Clarifier decks continue their parent deck.',archiveCommit:x.head};
+  return {scope,fields,count:data.length,records:data,cardNameNote:'card = standard RWS name (approved standardization, corrections/2026-12-17/card-name-standardization-v1.json); cardAsRecorded = spelling in the original record.',randomization:'Each deck = one spread instance (field "deck"): drawn without replacement from a fresh 78-card RWS deck, orientations independent 50/50. Clarifier decks continue their parent deck.',archiveCommit:x.head};
  }
 
  // ---- Monte Carlo (on demand; nothing is written) -----------------------------------------
@@ -206,10 +206,10 @@ export class History{
   const index=new Map(DECK.map((c,i)=>[c,i])),sizes=[],excluded=[];
   const obs=new Float64Array(78);let obsRev=0,total=0;
   for(const [k,rs] of decks){
-   const cards=rs.map(r=>r[F.cardCanonical]);
+   const cards=rs.map(r=>r[F.card]);
    if(cards.some(c=>!index.has(c))||new Set(cards).size!==cards.length||cards.length>78){excluded.push({deck:k,reason:cards.some(c=>!index.has(c))?'unknown card name':'repeated card within one deck'});continue}
    sizes.push(cards.length);total+=cards.length;
-   for(const r of rs){obs[index.get(r[F.cardCanonical])]++;if(r[F.orientation]==='R')obsRev++}
+   for(const r of rs){obs[index.get(r[F.card])]++;if(r[F.orientation]==='R')obsRev++}
   }
   if(!total)throw err(400,'No card records in this selection');
   if(total*sims>1.5e8)throw err(400,`Selection has ${total} cards; ${total}x${sims} draws exceeds the per-request limit (150 million). Narrow the date range or lower simulations.`);
@@ -266,7 +266,7 @@ export class History{
    const files=[...new Set(s.rows.map(r=>String(r.origin).split('#')[0].replace(/:\d+$/,'')))];
    const archiveOk=s.archive?this.repo.exists(s.archive)&&(!s.archiveBlob||blob(this.repo.read(s.archive))===s.archiveBlob):false;
    let cardCheck=null;
-   if(archiveOk){const a=this.#archiveRecords(s.archive);if(a){let ok=0,bad=0,none=0;for(const r of s.rows){const p=a.map.get(r.spread+'#'+r.position);if(!p)none++;else if((p.card??p.answer)===r.card&&(ORIENT[p.orientation]??p.orientation)===r.orientation)ok++;else bad++}cardCheck={matched:ok,mismatched:bad,notFound:none}}}
+   if(archiveOk){const a=this.#archiveRecords(s.archive);if(a){let ok=0,bad=0,none=0;for(const r of s.rows){const p=a.map.get(r.spread+'#'+r.position);if(!p)none++;else if(CANON(p.card??p.answer)===r.card&&(ORIENT[p.orientation]??p.orientation)===r.orientation)ok++;else bad++}cardCheck={matched:ok,mismatched:bad,notFound:none}}}
    src.push({session:s.id,date:s.date,ledger:s.ledger,positions:s.rows.length,archive:s.archive,archiveExists:archiveOk,cardCheck,
     originFiles:files.slice(0,6),originFilesMissing:files.filter(f=>!this.repo.exists(f)&&!this.repo.exists('data/reading-ledger-v1/'+f)&&!this.repo.exists('data/master-v1/'+f)).slice(0,6)});
   }
