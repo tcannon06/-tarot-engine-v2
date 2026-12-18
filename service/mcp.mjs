@@ -15,6 +15,7 @@ Clarifiers: draw_clarifier clarifies every position of a completed Standard 11 r
 Supplemental and clarifier readings are completed with complete_reading exactly like Standard 11 (one line per position: [shortMeaning, interpretation, alternatives]). They are archived but never added to primary tracking; clarifiers return original, clarifier and combined scores.
 Only one reading can be open at a time. If a draw returns existing=true, complete that reading first.
 To rewrite the interpretations of an already archived reading, call revise_interpretation with a reason and the full rewritten text in the same format; it is saved as a dated revision beside the original, which is never changed, and scores are unaffected.
+Manual readings: when the user reports cards they drew by hand, call record_manual_reading with their exact text verbatim and the cards parsed per spread (ask if any card or orientation is ambiguous; unmarked cards are upright only if the user confirms that convention), then complete_reading with the returned id. Never draw cards for a manual reading. To compare with the same day's computerized readings use query_history mode manual_comparison.
 For trends use get_tracking. For history (any past reading, spread histories, spread-by-date tables, card frequencies, Monte Carlo) use query_history; it is read-only and uses stored scores only. Pre-apology question versions are separate versions; proposedEquivalence links are proposals for review, never applied to comparisons. If anything looks wrong, call get_reading or get_status and report exactly what they say.`;
 
 const str={type:'string'};
@@ -52,10 +53,18 @@ const TOOLS=[
    spreads:{type:'array',minItems:1,maxItems:30,items:{type:'object',properties:{spread:str,summary:str,lines:{type:'array',items:{type:'array',minItems:3,maxItems:3,items:str}}},required:['spread','summary','lines'],additionalProperties:false}}},
    required:['id','reason','summary','spreads'],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
+ {name:'record_manual_reading',title:'Record a manual (physical) reading',
+  description:'Record a reading the user drew by hand from a physical deck. Pass the user\'s exact card report verbatim and the parsed cards per spread in position order. The cards are saved to the archive before any interpretation; then complete it with complete_reading using the returned id. Never randomizes; kept out of computerized tracking; scored with the stored matrix for comparison.',
+  inputSchema:{type:'object',properties:{request:{...str,description:"The user's exact words."},reportedText:{...str,description:"The user's card list exactly as typed, verbatim."},
+   spreads:{type:'array',minItems:1,maxItems:15,items:{type:'object',properties:{spread:{...str,description:'Exact version (RS13-v2), family (RS13) or approved supplemental id'},
+    cards:{type:'array',items:{type:'object',properties:{position:{type:'integer'},card:{...str,description:'Rider-Waite-Smith name, e.g. Wheel of Fortune, Eight of Cups'},orientation:{type:'string',enum:['upright','reversed']}},required:['card','orientation'],additionalProperties:false}}},required:['spread','cards'],additionalProperties:false}},
+   drawnAt:{...str,description:'Offset-aware time if the user gave one, e.g. 2026-12-17T20:15-08:00'},timeNote:{...str,description:'What the user said about the time, if not exact'},clientRequestId:str},
+   required:['request','reportedText','spreads'],additionalProperties:false},
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}},
  {name:'query_history',title:'Query historical readings',
-  description:'Read-only access to all archived readings and stored scores (Dec 6 onward). Modes: list (sessions by date/scope/spread, paged); reading (one archived reading by id, with interpretations); spread_history (every occurrence of one spread family or exact version, stored scores; details=true adds interpretations; paged); spread_by_date (spread-version x date matrix with sessions, positions, sums and pooled index, reconciled to tracking); card_records (bulk card rows, columnar); monte_carlo (on-demand simulation conditioned on actual deck sizes; nothing saved); reconciliation (archive vs ledger vs tracking audit). Default view is Matt-only (adjusted); view=full for all scored positions. Scopes: matt_primary (default), user_mirror, supplemental, clarifier.',
-  inputSchema:{type:'object',properties:{mode:{type:'string',enum:['list','reading','spread_history','spread_by_date','card_records','monte_carlo','reconciliation']},
-   id:str,from:{...str,description:'YYYY-MM-DD (Pacific)'},to:{...str,description:'YYYY-MM-DD (Pacific)'},scope:{type:'string',enum:['matt_primary','user_mirror','supplemental','clarifier']},
+  description:'Read-only access to all archived readings and stored scores (Dec 6 onward). Modes: list (sessions by date/scope/spread, paged); reading (one archived reading by id, with interpretations); spread_history (every occurrence of one spread family or exact version, stored scores; details=true adds interpretations; paged); spread_by_date (spread-version x date matrix with sessions, positions, sums and pooled index, reconciled to tracking); card_records (bulk card rows, columnar); monte_carlo (on-demand simulation conditioned on actual deck sizes; nothing saved); reconciliation (archive vs ledger vs tracking audit); manual_comparison (a manual reading vs same-day computerized readings of the same spreads, stored scores). Default view is Matt-only (adjusted); view=full for all scored positions. Scopes: matt_primary (default), user_mirror, supplemental, clarifier.',
+  inputSchema:{type:'object',properties:{mode:{type:'string',enum:['list','reading','spread_history','spread_by_date','card_records','monte_carlo','reconciliation','manual_comparison']},
+   id:str,from:{...str,description:'YYYY-MM-DD (Pacific)'},to:{...str,description:'YYYY-MM-DD (Pacific)'},scope:{type:'string',enum:['matt_primary','user_mirror','supplemental','clarifier','manual']},
    spread:{...str,description:'Family (RS13) or exact version (RS13-v2)'},view:{type:'string',enum:['adjusted','full']},details:{type:'boolean'},
    limit:{type:'integer',minimum:1,maximum:500},cursor:{type:'integer',minimum:0},simulations:{type:'integer',minimum:100,maximum:100000},seed:{type:'integer'}},
    required:['mode'],additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
@@ -80,6 +89,7 @@ async function callTool(service,name,a={}){
   case 'draw_supplemental':return service.drawSupplemental({request:a.request,spreads:a.spreads,clientRequestId:a.clientRequestId});
   case 'draw_clarifier':return service.drawClarifier({request:a.request,parentId:a.parentId,clientRequestId:a.clientRequestId});
   case 'revise_interpretation':return service.reviseInterpretation(a);
+  case 'record_manual_reading':return service.recordManual(a);
   case 'query_history':return service.history(a);
   case 'get_reading':{if(typeof a?.id!=='string'||!/^[A-Za-z0-9_.:-]{3,120}$/.test(a.id))throw Object.assign(new Error('Reading id required'),{status:400});return service.reading(a.id)}
   case 'get_presentation':return service.presentation(needId(a));

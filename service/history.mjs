@@ -53,16 +53,18 @@ export class History{
   }
   for(const s of sessions.values()){const d=[...new Set(s.rows.map(r=>r.date))];s.dates=d;s.spreads=[...new Set(s.rows.map(r=>r.spread))]}
   // Other archived readings: mirrors, supplementals, clarifiers (never part of primary tracking).
-  const others=new Map(),files=this.repo.git(['ls-files','readings']).split('\n').filter(f=>f.endsWith('.json'));
+  const others=new Map(),all=this.repo.git(['ls-files','readings']).split('\n'),files=all.filter(f=>f.endsWith('.json'));
   const registry=read('draw-v2/request-authorizations.json')?.requests??{};
   const byPath=new Map(Object.values(registry).filter(v=>v.archivePath).map(v=>[v.archivePath,v]));
   for(const f of files){
    const name=f.split('/').pop().replace(/\.json$/,'');
    if(/-scoring-v\d+$/.test(name))continue;  // score sidecar files, not readings
-   const scope=/MIRROR105/.test(name)?'user_mirror':/^CL\d+|-CL\d+/.test(name)?'clarifier':/^SUPP?\d*-|^SUP\d+/.test(name)?'supplemental':null;
+   const scope=/^MANUAL-|^HAND-|PHYSICAL/.test(name)?'manual':/MIRROR105/.test(name)?'user_mirror':/^CL\d+|-CL\d+/.test(name)?'clarifier':/^SUPP?\d*-|^SUP\d+/.test(name)?'supplemental':null;
    if(!scope)continue;
    others.set(name,{id:name,scope,path:f,date:f.split('/')[1],registry:byPath.get(f)??null});
   }
+  // Earlier physical readings kept as markdown records (listed and returned as text).
+  for(const f of all.filter(f=>f.endsWith('.md')&&/PHYSICAL/.test(f))){const name=f.split('/').pop().replace(/\.md$/,'');if(!others.has(name))others.set(name,{id:name,scope:'manual',path:f,date:f.split('/')[1],markdown:true,registry:null})}
   // Integrity findings and notes recorded in the archive (flags only; never alter data).
   const flags=new Map(),flag=(id,f)=>{if(!flags.has(id))flags.set(id,[]);flags.get(id).push(f)};
   const findings=read('corrections/2026-12-17/integrity-findings-v1.json');
@@ -97,15 +99,44 @@ export class History{
   }
   const o=[...x.others.values()].find(v=>v.id===id||v.registry?.id===id||v.registry?.readingId===id);
   if(!o)return null;
+  if(o.markdown)return {id:o.id,source:'archive',scope:o.scope,path:o.path,date:o.date,format:'markdown record (earlier physical reading; not structured)',text:this.repo.read(o.path).toString('utf8'),revisions:[]};
   const a=JSON.parse(this.repo.read(o.path));
   const scorePath=`reports/supplementary/${o.id}-scores-v1.json`,scores=o.scope==='clarifier'&&this.repo.exists(scorePath)?JSON.parse(this.repo.read(scorePath)):null;
   const oid=o.id.match(/MIRROR105-[0-9a-f]{12}/)?.[0];
   return {id:o.id,source:'archive',scope:o.scope,path:o.path,integrityFlags:x.flags.get(o.id)??(oid?x.flags.get(oid):null)??[],date:o.date,time:a.timestamp??a.time??null,parent:a.parent??null,transportId:a.transportId??o.registry?.id??null,
-   spreads:(a.spreads??a.records??[]).map(sp=>({spread:sp.spread,summary:sp.summary??null,positions:(sp.positions??[]).map(p=>({position:p.position,question:p.question,card:p.card,orientation:ORIENT[p.orientation]??p.orientation,
+   spreads:this.#otherSpreads(a).map(sp=>({spread:sp.spread,summary:sp.summary??null,positions:(sp.positions??[]).map(p=>({position:p.position,question:p.question,card:p.card,orientation:ORIENT[p.orientation]??p.orientation,
     ...(p.score!==undefined?{score:p.score}:{}),...(p.originalCard?{originalCard:p.originalCard,originalOrientation:p.originalOrientation}:{}),
     ...(details?{shortMeaning:p.shortMeaning??null,interpretation:p.interpretation??null,alternatives:p.alternatives??null}:{})}))})),
    revisions:this.revisions(o.id),...(details&&this.revisions(o.id).length?{latestRevision:this.revisions(o.id,{text:true}).at(-1)}:{}),
    summary:a.summary??null,storedScores:scores?{adjusted:scores.adjusted.total,full:scores.full.total}:(a.scoring??null),...(!scores&&!a.scoring?{scoresStatus:'missing (no stored scores; not zero)'}:{})};
+ }
+ // Spread/position layout of non-ledger archives (supplemental, clarifier, mirror, manual, hand).
+ #otherSpreads(a){
+  if(Array.isArray(a.spreads))return a.spreads;
+  if(Array.isArray(a.records))return a.records;
+  if(Array.isArray(a.rows))return [{spread:String(a.definition??'').split('#')[1]??a.readingId,summary:a.summary??null,positions:a.rows}];
+  return [];
+ }
+ // Manual reading vs the same day's computerized readings of the same spread versions (stored scores only).
+ manualComparison({id}){
+  const r=this.archivedReading(id,{details:false});
+  if(!r||r.scope!=='manual')throw err(404,'No manual reading with id '+id);
+  if(r.format)return {id,note:'This earlier physical record is unstructured markdown; its text is returned by mode reading.',path:r.path};
+  const x=this.index();
+  return {id,date:r.date,time:r.time??null,note:'Descriptive comparison of stored scores; manual readings stay outside computerized tracking.',
+   spreads:r.spreads.map(sp=>{
+    const mp=sp.positions.filter(p=>p.score!==undefined&&p.score!==null),rows=x.rows.filter(z=>z.spread===sp.spread&&z.date===r.date);
+    const occ=this.#group(rows).map(g=>({session:g.rows[0].batch,time:g.rows[0].time,timeExact:g.rows[0].timeExact,...this.#metric(g.rows,true),positions:g.rows.map(z=>[z.position,z.card,z.orientation,z.score])}))
+     .sort((a,b)=>String(a.time).localeCompare(String(b.time)));
+    const scored=occ.filter(o=>o.index!==null),mean=scored.length?scored.reduce((a,o)=>a+o.index,0)/scored.length:null;
+    const elig=sp.positions.filter(p=>p.score!==null&&p.score!==undefined&&p.adjusted!==false),sum=elig.reduce((a,p)=>a+p.score,0);
+    const manualIndex=elig.length?50*sum/elig.length:null,latest=scored.at(-1);
+    return {spread:sp.spread,manual:{eligible:elig.length,sum,index:manualIndex,positions:sp.positions.map(p=>[p.position,p.card,p.orientation,p.score??null])},
+     automatedSameDay:{sessions:occ.length,meanIndex:mean,occurrences:occ},
+     differenceFromMean:manualIndex!==null&&mean!==null?manualIndex-mean:null,
+     positionChangesVsLatest:latest?sp.positions.map((p,i)=>({position:p.position,manual:p.score??null,latestAutomated:latest.positions[i]?.[3]??null})).filter(c=>c.manual!==c.latestAutomated):null,
+     latestAutomatedSession:latest?.session??null};
+   })};
  }
  #archiveRecords(path){
   const raw=this.repo.read(path);if(!raw)return null;

@@ -43,6 +43,7 @@ export function createApp(service,{token,publicUrl,mcpSecret}){
    if(req.method==='GET'&&path==='/v3/status')return send(200,service.status());
    if(req.method==='POST'&&path==='/v3/history')return send(200,service.history(body));
    if(req.method==='POST'&&path==='/v3/revise')return send(200,await service.reviseInterpretation(body));
+   if(req.method==='POST'&&path==='/v3/manual')return send(200,await service.recordManual(body));
    if(req.method==='POST'&&path==='/v3/supplemental')return send(200,await service.drawSupplemental({request:body.request,spreads:body.spreads,clientRequestId:body.clientRequestId}));
    if(req.method==='POST'&&path==='/v3/clarifier')return send(200,await service.drawClarifier({request:body.request,parentId:body.parentId,clientRequestId:body.clientRequestId}));
    if(req.method==='POST'&&path==='/v3/supplemental/approve')return send(200,await service.approveSupplemental(body));

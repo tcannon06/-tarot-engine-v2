@@ -21,6 +21,7 @@ import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
 import {History} from './history.mjs';
 import {requireQuality} from './quality.mjs';
+import * as manual from './manual.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const REGISTRY='draw-v2/request-authorizations.json';
@@ -81,6 +82,68 @@ export class ReadingService{
  drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
  approveSupplemental(args){return this.exclusive(()=>this.#approveSupplemental(args))}
  reviseInterpretation(args){return this.exclusive(()=>this.#reviseInterpretation(args))}
+ recordManual(args){return this.exclusive(()=>this.#recordManual(args))}
+ // Manual (physical) reading: cards reported by the user are committed to the archive before any
+ // interpretation, then completed like any reading. Never randomized, never in computerized tracking.
+ #recordManual({request,reportedText,spreads,drawnAt,timeNote,clientRequestId}){
+  core.require(typeof request==='string'&&request.trim(),'Exact user request required');
+  core.require(typeof reportedText==='string'&&reportedText.trim()&&reportedText.length<=6000,"The user's exact card report (verbatim) is required");
+  core.require(drawnAt===undefined||drawnAt===null||(typeof drawnAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}:\d{2})$/.test(drawnAt)),'drawnAt must be an offset-aware time such as 2026-12-17T20:15-08:00, or omitted');
+  if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r)return {...this.reading(r.id),existing:true}}
+  this.repo.sync();this.lastSync=Date.now();
+  const planned=manual.planManual({config:this.config,catalog:JSON.parse(this.repo.read(sup.CATALOG)),spreads});
+  const id='D2-'+randomUUID().replaceAll('-',''),recordedAt=core.pacificNow(this.now()),date=(drawnAt??recordedAt).slice(0,10);
+  const base=planned.length===1?planned[0].spread.replace(/-custom-v\d+$|-v\d+$|-trial-v\d+$|-current-v\d+$|-\d{8}$/,''):planned.reduce((n,x)=>n+x.positions.length,0);
+  const readingId=`MANUAL-${base}-${date.replaceAll('-','')}-${id.slice(3,15)}`;
+  const reg={id,readingId,kind:'manual',dataset:'manual-physical',drawType:'manual_physical',historicalLedgerEligible:false,
+   verification:'user-reported physical draw; not service-randomized; no independent physical verification',
+   explicitUserRequest:request,reportedText,drawnAt:drawnAt??null,timePrecision:drawnAt?'reported_exact':'unknown_exact',timeNote:timeNote??null,recordedAt,
+   scoringSource:{matrixVersion:this.config.matrixVersion,productionApproved:this.config.productionApproved,definitionBlob:this.config.provenance.definitionBlob,matrixBlob:this.config.provenance.matrixBlob},
+   spreads:planned};
+  this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'recorded',JSON.stringify(reg),'manual');
+  this.event(id,'recorded');this.#commitManualCards(id);
+  return {...this.reading(id),note:'Cards recorded in the archive before interpretation. Complete with complete_reading using this id.'};
+ }
+ #manualPath(id){return this.synthetic?'qa/service-v5/'+id+'/manual-cards.json':'draw-v2/manual-captures/'+id+'/cards.json'}
+ #commitManualCards(id){
+  const r=this.row(id),raw=pretty(JSON.parse(r.registration)),path=this.#manualPath(id);
+  const {commit}=this.repo.transact(repo=>{
+   if(repo.exists(path)){if(!repo.read(path).equals(raw))throw fail(500,'Archive holds different manual cards for '+id);return {files:null}}
+   return {files:{[path]:raw},message:'Record manual reading cards '+JSON.parse(r.registration).readingId+' before interpretation'};
+  });
+  this.set(id,{state:'captured',receipt:raw.toString('utf8'),receipt_commit:commit});this.event(id,'captured',{commit});
+ }
+ #manualSubmission(reg,body){
+  core.require(body&&typeof body.summary==='string'&&body.summary.trim()&&Array.isArray(body.spreads)&&body.spreads.length===reg.spreads.length,`Overall summary and ${reg.spreads.length} spread(s) required`);
+  const spreads=reg.spreads.map((s,i)=>{const v=body.spreads[i];
+   core.require(v?.spread===s.spread&&typeof v.summary==='string'&&v.summary.trim()&&Array.isArray(v.lines)&&v.lines.length===s.positions.length,`Spread ${i+1} must be ${s.spread} with a summary and ${s.positions.length} lines`);
+   return {spread:s.spread,kind:s.kind,summary:v.summary,positions:s.positions.map((p,j)=>{const l=v.lines[j];core.require(Array.isArray(l)&&l.length===3&&l.every(x=>typeof x==='string'&&x.trim()),`${s.spread} position ${j+1}: line must be [shortMeaning, interpretation, alternatives]`);
+    return {...p,shortMeaning:l[0],interpretation:l[1],alternatives:l[2]}})};
+  });
+  requireQuality(spreads.flatMap(s=>s.positions));
+  return {summary:body.summary,spreads};
+ }
+ #archiveManual(id){
+  const r=this.row(id),reg=JSON.parse(r.registration),sub=JSON.parse(r.submission),scored=manual.scoreManual(this.config,sub.spreads);
+  const archive={schema:'manual-reading-v1',id:reg.readingId,transportId:id,kind:'manual',dataset:reg.dataset,drawType:reg.drawType,historicalLedgerEligible:false,
+   verification:reg.verification,reportedText:reg.reportedText,drawnAt:reg.drawnAt,timePrecision:reg.timePrecision,timeNote:reg.timeNote,recordedAt:reg.recordedAt,
+   cardsRecord:{path:this.#manualPath(id),blob:core.blob(Buffer.from(r.receipt)),commit:r.receipt_commit},scoringSource:reg.scoringSource,
+   spreads:scored.spreads,metrics:scored.metrics,summary:sub.summary,source:'User-reported physical cards; interpretations submitted through the reading service'};
+  const bytes=pretty(archive),date=(reg.drawnAt??reg.recordedAt).slice(0,10),path=this.synthetic?'qa/service-v5/'+id+'/manual-archive.json':`readings/${date}/${reg.readingId}.json`;
+  const a=scored.metrics?.adjusted;
+  const completion={id,readingId:reg.readingId,kind:'manual',state:'archived',archivePath:path,
+   scores:a?{adjusted:{index:a.index,equalSpreadWeighted:a.equalSpreadWeighted,themeBalanced:a.themeBalanced,sum:a.sum,eligible:a.eligible},full:{index:scored.metrics.full.index},
+    spreads:Object.fromEntries(Object.entries(a.spreads).map(([k,v])=>[k,v.index])),positions:scored.spreads.map(s=>({spread:s.spread,scores:s.positions.map(p=>p.adjusted===false?null:p.score)}))}:null,
+   matrixVersion:this.config.matrixVersion,productionApproved:this.config.productionApproved,tracking:null,
+   note:'Manual readings are archived and scored with the stored matrix but kept out of the computerized Matt-only tracking. Compare with query_history mode manual_comparison.'};
+  try{
+   const {commit}=this.repo.transact(repo=>{
+    if(repo.exists(path)){if(!repo.read(path).equals(bytes))throw fail(500,'Archive holds a different record for '+reg.readingId);return {files:null}}
+    return {files:{[path]:bytes},message:'Archive manual reading '+reg.readingId+(this.synthetic?' (synthetic QA)':'')};
+   });
+   this.set(id,{state:'archived',archive_path:path,archive_commit:commit,completion:JSON.stringify({...completion,archiveCommit:commit}),error:null});this.event(id,'archived',{commit});
+  }catch(err){this.set(id,{state:'archive_pending',completion:JSON.stringify({...completion,state:'scored'}),error:String(err.message).slice(0,300)});this.event(id,'archive_retry',{error:String(err.message).slice(0,300)})}
+ }
  // A later, separately stored rewrite of an archived reading's interpretations. The original archive
  // is never changed; cards, questions and scores come from the archive and are not affected.
  #reviseInterpretation({id,reason,summary,spreads}){
@@ -93,7 +156,7 @@ export class ReadingService{
   if(!path){const r=this.historyIndex.index().registry,e=Object.values(r).find(v=>v.readingId===id||v.id===id);path=e?.archivePath??null}
   core.require(path&&this.repo.exists(path),'No archived reading found for '+id);
   const raw=this.repo.read(path),a=JSON.parse(raw);
-  const recs=a.completed?.body?.records?a.completed.body.records.map(s=>({spread:s.spread,positions:s.positions})):['supplementary-batch-v1','clarifier-batch-v1'].includes(a.schema)?a.spreads:null;
+  const recs=a.completed?.body?.records?a.completed.body.records.map(s=>({spread:s.spread,positions:s.positions})):['supplementary-batch-v1','clarifier-batch-v1','manual-reading-v1'].includes(a.schema)?a.spreads:null;
   if(!recs)throw fail(409,'Revisions are supported for service-era Standard 11, supplemental and clarifier archives; this archive uses an older format');
   const readingId=a.id;
   core.require(spreads.length===recs.length,`Expected ${recs.length} spreads in drawn order`);
@@ -137,7 +200,8 @@ export class ReadingService{
    case 'card_records':return h.cardRecords(q);
    case 'monte_carlo':return h.monteCarlo(q);
    case 'reconciliation':return h.reconcile();
-   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation');
+   case 'manual_comparison':{core.require(typeof q.id==='string','id required');return h.manualComparison(q)}
+   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison');
   }
  }
  reading(id){
@@ -148,7 +212,8 @@ export class ReadingService{
   const r=this.row(id),out={id,state:r.state,createdAt:r.created_at};
   out.kind=r.kind;
   if(r.receipt){const reg=JSON.parse(r.registration),rc=JSON.parse(r.receipt);
-   out.draw=r.kind==='standard'?core.drawView(reg,rc,this.overviews):sup.drawView(reg,rc,reg.parent?this.#parentArchive(reg):null);}
+   out.draw=r.kind==='manual'?{readingId:reg.readingId,kind:'manual',reportedText:reg.reportedText,drawnAt:reg.drawnAt,timePrecision:reg.timePrecision,spreads:reg.spreads.map(x=>({spread:x.spread,positions:x.positions.map(p=>({position:p.position,question:p.question,card:p.card,orientation:p.orientation==='R'?'Reversed':'Upright',...(p.cardAsReported?{cardAsReported:p.cardAsReported}:{})}))}))}
+    :r.kind==='standard'?core.drawView(reg,rc,this.overviews):sup.drawView(reg,rc,reg.parent?this.#parentArchive(reg):null);}
   if(r.completion)out.result=JSON.parse(r.completion);
   if(r.state==='archived'){const rid=r.kind==='standard'?id:JSON.parse(r.registration).readingId,revs=this.historyIndex.revisions(rid);if(revs.length){out.revisions=revs;out.latestRevision=this.historyIndex.revisions(rid,{text:true}).at(-1)}}
   if(r.error)out.error=r.error;
@@ -204,7 +269,7 @@ export class ReadingService{
  #openGate(clientRequestId){
   core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w.:-]{1,100}$/.test(clientRequestId)),'Invalid clientRequestId');
   if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r){this.#recover(r.id);return {...this.reading(r.id),existing:true}}}
-  const open=this.db.prepare("SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') ORDER BY created_at LIMIT 1").get();
+  const open=this.db.prepare("SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') AND kind!='manual' ORDER BY created_at LIMIT 1").get();
   if(!open)return null;
   this.#recover(open.id);const v=this.reading(open.id);
   if(v.state==='interrupted')throw fail(409,'A previous draw '+open.id+' was interrupted with unknown outcome. It must be reviewed before another draw; it will never be redrawn.');
@@ -320,7 +385,8 @@ export class ReadingService{
  #recover(id){
   const r=this.row(id);
   try{
-   if(r.state==='registered'){
+   if(r.state==='recorded'&&r.kind==='manual')this.#commitManualCards(id);
+   else if(r.state==='registered'){
     const present=(this.repo.sync(),this.repo.exists(this.prefix(id)+'reservation.json'));
     if(!present)this.#reserve(id);else this.set(id,{state:'reserved'});
     this.#execute(id);
@@ -333,11 +399,11 @@ export class ReadingService{
  // ---- complete ----------------------------------------------------------------------
  #complete(id,body){
   const r=this.row(id);
-  if(['registered','reserved','drawn'].includes(r.state))this.#recover(id);
+  if(['registered','reserved','drawn','recorded'].includes(r.state))this.#recover(id);
   const s=this.row(id);
   core.require(['captured','completed','archive_pending','archived'].includes(s.state),'Reading '+id+' is '+s.state+' and cannot be completed');
   const reg=JSON.parse(s.registration),receipt=JSON.parse(s.receipt),standard=s.kind==='standard';
-  const sub=standard?core.submission(reg,receipt,this.overviews,body):this.#supplementarySubmission(id,reg,receipt,body);
+  const sub=s.kind==='manual'?this.#manualSubmission(reg,body):standard?core.submission(reg,receipt,this.overviews,body):this.#supplementarySubmission(id,reg,receipt,body);
   if(s.submission){
    if(!isDeepStrictEqual(JSON.parse(s.submission),sub))throw fail(409,'This reading was already completed with different interpretations; originals are immutable');
   }else{
@@ -404,6 +470,7 @@ export class ReadingService{
   }
  }
  #archive(id){
+  if(this.kindOf(id)==='manual')return this.#archiveManual(id);
   if(this.kindOf(id)!=='standard')return this.#archiveSupplementary(id);
   const r=this.row(id),reg=JSON.parse(r.registration),receipt=JSON.parse(r.receipt),sub=JSON.parse(r.submission),raw=Buffer.from(r.receipt);
   const verification={status:'service_verified',id,authorizationKey:reg.authorizationKey,transport:core.TRANSPORT,receiptPath:this.prefix(id)+'receipt.json',
@@ -440,7 +507,7 @@ export class ReadingService{
   }
  }
  #retryPending(){
-  for(const {id} of this.db.prepare("SELECT id FROM v5_reading WHERE state IN ('registered','reserved','drawn','completed','archive_pending')").all())this.#recover(id);
+  for(const {id} of this.db.prepare("SELECT id FROM v5_reading WHERE state IN ('registered','reserved','drawn','recorded','completed','archive_pending')").all())this.#recover(id);
   return this.status();
  }
 }

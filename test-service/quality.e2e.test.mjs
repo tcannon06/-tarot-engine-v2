@@ -41,12 +41,13 @@ test('revision of the real archived clarifier keeps the original intact',{skip:!
   const id='CL105-20261217-1b8d77f7d4ed',path='readings/2026-12-17/'+id+'.json';
   const before=git(bare,'show','main:'+path),a=JSON.parse(before);
   const draw={spreads:a.spreads.map(sp=>({spread:sp.spread,positions:sp.positions.map(p=>({question:p.question,card:p.card,orientation:p.orientation==='R'?'Reversed':'Upright'}))}))};
+  const prior=git(bare,'ls-tree','--name-only','main','interpretation-revisions/'+id+'/').split('\n').filter(Boolean).length;
   const v=await s.reviseInterpretation({id,reason:'Original interpretations were templated',...lines(draw)});
-  assert.equal(v.revision,1);
+  assert.equal(v.revision,prior+1);
   assert.equal(git(bare,'show','main:'+path),before,'original clarifier archive unchanged');
   const rec=JSON.parse(git(bare,'show','main:'+v.path));
   assert.equal(rec.archiveBlob.length,40);assert.equal(rec.spreads[0].positions[0].originalCard,a.spreads[0].positions[0].originalCard);
-  const g=s.reading(id);assert.equal(g.revisions.length,1);assert.ok(g.latestRevision);
+  const g=s.reading(id);assert.equal(g.revisions.length,prior+1);assert.ok(g.latestRevision);
   assert.equal(git(bare,'show','main:data/reading-ledger-v2/manifest.json'),git(ROOT,'show','HEAD:data/reading-ledger-v2/manifest.json'),'tracking untouched');
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
