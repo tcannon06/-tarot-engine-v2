@@ -77,6 +77,11 @@ export class History{
   return this.cache;
  }
 
+ // Later interpretation rewrites stored beside an archive (never replacing it).
+ revisions(readingId,{text=false}={}){
+  const files=this.repo.git(['ls-files','interpretation-revisions/'+readingId+'/']).split('\n').filter(Boolean).sort();
+  return files.map(f=>{const r=JSON.parse(this.repo.read(f));return {revision:r.revision,path:f,createdAt:r.createdAt,reason:r.reason,...(text?{summary:r.summary,spreads:r.spreads}:{})}});
+ }
  // ---- archive reading lookup (get_reading fallback) ---------------------------------------
  archivedReading(id,{details=true}={}){
   const x=this.index(),s=x.sessions.get(id);
@@ -87,7 +92,8 @@ export class History{
      ...(details?this.#interp(archive,g.spread,r):{})})),...this.#metric(g.rows)}));
    return {id,source:'archive',scope:s.scope,ledger:s.ledger,integrityFlags:x.flags.get(id)??[],date:s.date,time:s.time,timePrecision:s.timePrecision,timeExact:s.timeExact,timeNote:s.timeNote,
     archivePath:s.archive,positions:s.rows.length,spreads,metrics:{adjusted:this.#metric(s.rows,true),full:this.#metric(s.rows,false)},matrixVersions:[...new Set(s.rows.map(r=>r.matrixVersion))],
-    ...(archive?{summary:archive.summary??null}:{interpretationNote:'No structured archive file for this session; cards and scores come from the stored ledger.'})};
+    ...(archive?{summary:archive.summary??null}:{interpretationNote:'No structured archive file for this session; cards and scores come from the stored ledger.'}),
+    revisions:this.revisions(id),...(details&&this.revisions(id).length?{latestRevision:this.revisions(id,{text:true}).at(-1)}:{})};
   }
   const o=[...x.others.values()].find(v=>v.id===id||v.registry?.id===id||v.registry?.readingId===id);
   if(!o)return null;
@@ -98,6 +104,7 @@ export class History{
    spreads:(a.spreads??a.records??[]).map(sp=>({spread:sp.spread,summary:sp.summary??null,positions:(sp.positions??[]).map(p=>({position:p.position,question:p.question,card:p.card,orientation:ORIENT[p.orientation]??p.orientation,
     ...(p.score!==undefined?{score:p.score}:{}),...(p.originalCard?{originalCard:p.originalCard,originalOrientation:p.originalOrientation}:{}),
     ...(details?{shortMeaning:p.shortMeaning??null,interpretation:p.interpretation??null,alternatives:p.alternatives??null}:{})}))})),
+   revisions:this.revisions(o.id),...(details&&this.revisions(o.id).length?{latestRevision:this.revisions(o.id,{text:true}).at(-1)}:{}),
    summary:a.summary??null,storedScores:scores?{adjusted:scores.adjusted.total,full:scores.full.total}:(a.scoring??null),...(!scores&&!a.scoring?{scoresStatus:'missing (no stored scores; not zero)'}:{})};
  }
  #archiveRecords(path){

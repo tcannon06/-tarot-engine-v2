@@ -1,6 +1,7 @@
 // End-to-end synthetic regression for supplemental and clarifier readings through the service,
 // against a throwaway bare copy of the private archive. No production randomness.
 import test from 'node:test';
+import {lines} from './text.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readdirSync,rmSync,chmodSync} from 'node:fs';
@@ -12,7 +13,6 @@ import {ReadingService} from '../service/service.mjs';
 const ROOT=process.env.TAROT_LOG_ROOT,HERE=dirname(fileURLToPath(import.meta.url));
 const git=(dir,...a)=>execFileSync('git',['-C',dir,...a]).toString().trim();
 function remote(){const dir=mkdtempSync(join(tmpdir(),'tarot-sup-')),bare=join(dir,'origin.git');execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);git(bare,'branch','service-qa','main');return {dir,bare}}
-const lines=draw=>({summary:'Synthetic overall.',spreads:draw.spreads.map(s=>({spread:s.spread,summary:'Summary '+s.spread,lines:s.positions.map(p=>['short '+p.position,'interpretation '+p.card,'alternative '+p.position])}))});
 const markers=d=>readdirSync(join(d,'receipts')).filter(f=>f.endsWith('.reserved')).length;
 const cardsBy=draw=>Object.fromEntries(draw.spreads.map(s=>[s.spread,s.positions.map(p=>p.card)]));
 

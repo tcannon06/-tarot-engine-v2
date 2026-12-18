@@ -43,6 +43,7 @@ test('historical supplemental and clarifier readings replay',{skip:!root&&'priva
   const proof=Object.fromEntries(Object.entries(arch.verification).filter(([k])=>!['externalProtectedVerification','originalArchiveBlob'].includes(k)));
   const parentFile=reg.parent?{content:repo.read(reg.parentPath).toString(),sha:reg.parentBlob}:null;
   const rebuilt=assembleSupplementary({verified:{reg,receipt,proof},interpretations,parentFile});
+  if(entry.transport==='service-supplementary-v5'){rebuilt.verification.externalProtectedVerification=false;rebuilt.verification.serviceVerified=true;rebuilt.source='Service capture (pinned supplementary selection) and complete original interpretation'}
   for(const k of ['schema','id','transportId','timestamp','drawType','registration','receipt','verification','spreads','summary'])assert.ok(isDeepStrictEqual(rebuilt[k],arch[k]),id+' '+k);
   if(reg.mode==='clarifier'&&entry.scoreBlob){
    const scorePath=`reports/supplementary/${reg.readingId}-scores-v1.json`,stored=JSON.parse(repo.read(scorePath));

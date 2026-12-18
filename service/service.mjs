@@ -20,6 +20,7 @@ import * as sup from './supplementary.mjs';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
 import {History} from './history.mjs';
+import {requireQuality} from './quality.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const REGISTRY='draw-v2/request-authorizations.json';
@@ -79,6 +80,44 @@ export class ReadingService{
  drawSupplemental({request,spreads,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads}))}
  drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
  approveSupplemental(args){return this.exclusive(()=>this.#approveSupplemental(args))}
+ reviseInterpretation(args){return this.exclusive(()=>this.#reviseInterpretation(args))}
+ // A later, separately stored rewrite of an archived reading's interpretations. The original archive
+ // is never changed; cards, questions and scores come from the archive and are not affected.
+ #reviseInterpretation({id,reason,summary,spreads}){
+  core.require(typeof id==='string'&&/^[A-Za-z0-9_.:-]{3,120}$/.test(id),'Reading id required');
+  core.require(typeof reason==='string'&&reason.trim().length>=10,'A reason for the revision is required');
+  core.require(typeof summary==='string'&&summary.trim()&&Array.isArray(spreads),'Overall summary and spreads required');
+  this.repo.sync();this.lastSync=Date.now();
+  let path=this.db.prepare('SELECT archive_path FROM v5_reading WHERE id=?').get(id)?.archive_path;
+  if(!path){const h=this.historyIndex.archivedReading(id,{details:false});path=h?.archivePath??h?.path??null}
+  if(!path){const r=this.historyIndex.index().registry,e=Object.values(r).find(v=>v.readingId===id||v.id===id);path=e?.archivePath??null}
+  core.require(path&&this.repo.exists(path),'No archived reading found for '+id);
+  const raw=this.repo.read(path),a=JSON.parse(raw);
+  const recs=a.completed?.body?.records?a.completed.body.records.map(s=>({spread:s.spread,positions:s.positions})):['supplementary-batch-v1','clarifier-batch-v1'].includes(a.schema)?a.spreads:null;
+  if(!recs)throw fail(409,'Revisions are supported for service-era Standard 11, supplemental and clarifier archives; this archive uses an older format');
+  const readingId=a.id;
+  core.require(spreads.length===recs.length,`Expected ${recs.length} spreads in drawn order`);
+  const out=recs.map((s,i)=>{const v=spreads[i];
+   core.require(v?.spread===s.spread&&typeof v.summary==='string'&&v.summary.trim()&&Array.isArray(v.lines)&&v.lines.length===s.positions.length,`Spread ${i+1} must be ${s.spread} with a summary and ${s.positions.length} lines`);
+   return {spread:s.spread,summary:v.summary,positions:s.positions.map((p,j)=>{const l=v.lines[j];
+    core.require(Array.isArray(l)&&l.length===3&&l.every(x=>typeof x==='string'&&x.trim()),`${s.spread} position ${j+1}: line must be [shortMeaning, interpretation, alternatives]`);
+    return {position:p.position,question:p.question,...(p.questionOverview?{questionOverview:p.questionOverview}:{}),card:p.card,orientation:p.orientation,
+     ...(p.originalCard?{originalCard:p.originalCard,originalOrientation:p.originalOrientation}:{}),shortMeaning:l[0],interpretation:l[1],alternatives:l[2]}})};
+  });
+  const quality=requireQuality(out.flatMap(s=>s.positions));
+  const dir='interpretation-revisions/'+readingId+'/';
+  const {commit,result}=this.repo.transact(repo=>{
+   const existing=repo.git(['ls-files',dir]).split('\n').filter(Boolean).sort();
+   const last=existing.length?JSON.parse(repo.read(existing.at(-1))):null;
+   if(last&&isDeepStrictEqual(last.spreads,out)&&last.summary===summary)return {files:null,result:{path:existing.at(-1),revision:last.revision,existing:true}};
+   const n=existing.length+1,rec={schema:'interpretation-revision-v1',readingId,archivePath:path,archiveBlob:core.blob(raw),revision:n,createdAt:core.pacificNow(this.now()),reason,
+    note:'Later rewrite of the interpretations only. The original archived interpretations are unchanged; cards, questions and scores are taken from the archive and are not affected.',
+    quality,summary,spreads:out};
+   const file=dir+'revision-'+String(n).padStart(2,'0')+'.json';
+   return {files:{[file]:pretty(rec)},message:'Add interpretation revision '+n+' for '+readingId,result:{path:file,revision:n}};
+  });
+  return {readingId,state:'revision_saved',...result,commit,quality:{passed:quality.passed,notes:quality.notes},note:'Saved beside the original; the original interpretations and all scores are unchanged.'};
+ }
  findSupplemental(query){
   this.repo.sync();const catalog=JSON.parse(this.repo.read(sup.CATALOG)),r=sup.resolveSupplemental(catalog,query);
   const view=d=>({spread:d.spread,title:d.title??null,cardCount:d.cardCount,approval:sup.questionApprovalStatus(d),positions:Array.isArray(d.positions)?d.positions.map(p=>({position:p.position,question:p.question})):null});
@@ -111,6 +150,7 @@ export class ReadingService{
   if(r.receipt){const reg=JSON.parse(r.registration),rc=JSON.parse(r.receipt);
    out.draw=r.kind==='standard'?core.drawView(reg,rc,this.overviews):sup.drawView(reg,rc,reg.parent?this.#parentArchive(reg):null);}
   if(r.completion)out.result=JSON.parse(r.completion);
+  if(r.state==='archived'){const rid=r.kind==='standard'?id:JSON.parse(r.registration).readingId,revs=this.historyIndex.revisions(rid);if(revs.length){out.revisions=revs;out.latestRevision=this.historyIndex.revisions(rid,{text:true}).at(-1)}}
   if(r.error)out.error=r.error;
   return out;
  }
@@ -312,7 +352,8 @@ export class ReadingService{
  #supplementarySubmission(id,reg,receipt,body){
   core.require(body&&typeof body.summary==='string'&&Array.isArray(body.spreads),'Interpretation body required');
   const interpretations={summary:body.summary,spreads:body.spreads.map(x=>({spread:x?.spread,summary:x?.summary,lines:x?.lines}))};
-  try{this.#assemble(id,reg,receipt,interpretations)}catch(err){throw fail(400,'Interpretation rejected: '+err.message)}
+  let assembled;try{assembled=this.#assemble(id,reg,receipt,interpretations)}catch(err){throw fail(400,'Interpretation rejected: '+err.message)}
+  requireQuality(assembled.archive.spreads.flatMap(s=>s.positions));
   return interpretations;
  }
  #proof(id,r,reg){

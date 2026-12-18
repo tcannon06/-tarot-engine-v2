@@ -12,6 +12,7 @@ import * as e from '../runtime.mjs';
 import {aggregateReport} from '../reporting.mjs';
 import {standardPresentation,validatePresentationFields} from '../bridge/standard-output.mjs';
 import {buildCompactSubmission} from './interpretation.mjs';
+import {requireQuality} from './quality.mjs';
 
 export const PINS={
  runner:'9abfa14814e32d034bd51e65fef9e67a24006935',
@@ -62,8 +63,11 @@ export function drawView(reg,receipt,overviews){
 // The AI sends only its interpretation text; questions, cards and orientations are injected from the capture.
 export function submission(reg,receipt,overviews,body){
  require(body&&typeof body==='object','Interpretation body required');
- try{return buildCompactSubmission({trace:receipt.trace,registration:reg,overviews,summary:body.summary,sections:body.spreads})}
+ let sub;
+ try{sub=buildCompactSubmission({trace:receipt.trace,registration:reg,overviews,summary:body.summary,sections:body.spreads})}
  catch(err){throw Object.assign(new Error('Interpretation rejected: '+err.message),{status:400})}
+ requireQuality(sub.spreads.flatMap(s=>s.positions));
+ return sub;
 }
 
 // Replays capture + submission through the canonical runtime in a private temporary database,

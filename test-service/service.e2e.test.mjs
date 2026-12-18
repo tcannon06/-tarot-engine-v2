@@ -3,6 +3,7 @@
 // the pinned definition files and current ledger; nothing is written back to it or printed.
 // No production randomness: draws use the pinned runner's deterministic synthetic mode.
 import test from 'node:test';
+import {lines} from './text.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {mkdtempSync,readdirSync,rmSync,chmodSync,existsSync,readFileSync} from 'node:fs';
@@ -35,7 +36,6 @@ async function call(base,method,path,body,token=TOKEN){
  const r=await fetch(base+path,{method,headers:{authorization:'Bearer '+token,...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
  return {status:r.status,body:await r.json()};
 }
-const lines=draw=>({summary:'Synthetic overall summary.',spreads:draw.spreads.map(s=>({spread:s.spread,summary:'Synthetic summary for '+s.spread,lines:s.positions.map(p=>['short '+p.position,'interpretation of '+p.card+' '+p.orientation,'alternative '+p.position])}))});
 const stop=c=>new Promise(r=>{if(c.exitCode!==null)return r();c.on('exit',r);c.kill()});
 const exited=c=>new Promise(r=>{if(c.exitCode!==null)return r(c.exitCode);c.on('exit',r)});
 
@@ -80,7 +80,7 @@ test('synthetic service end to end',{skip:!ROOT&&'private archive clone not conf
    assert.ok(git(bare,'ls-tree','-r','--name-only','service-qa').includes('qa/service-v5/'+first.id+'/archive.json'));
    const again=await call(base,'POST','/v3/readings/'+first.id+'/complete',lines(first.draw));
    assert.deepEqual(again.body,result);
-   const changed=lines(first.draw);changed.summary='different';
+   const changed=lines(first.draw,{summary:'different summary'});
    assert.equal((await call(base,'POST','/v3/readings/'+first.id+'/complete',changed)).status,409);
    const p=await call(base,'GET','/v3/readings/'+first.id+'/presentation');
    assert.ok(p.body.markdown.includes('Complete 11-set scores'));
@@ -175,7 +175,7 @@ test('MCP endpoint: secret path, tool flow, no redraw',{skip:!ROOT&&'private arc
   const note=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})});
   assert.equal(note.status,202);
   const tools=(await rpc('tools/list')).body.result.tools.map(t=>t.name);
-  assert.deepEqual(tools,['draw_reading','complete_reading','find_supplemental','approve_supplemental','draw_supplemental','draw_clarifier','query_history','get_reading','get_presentation','get_tracking','get_status']);
+  assert.deepEqual(tools,['draw_reading','complete_reading','find_supplemental','approve_supplemental','draw_supplemental','draw_clarifier','revise_interpretation','query_history','get_reading','get_presentation','get_tracking','get_status']);
   const d=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'MCP synthetic reading'}})).body.result;
   assert.equal(d.isError,false);const draw=d.structuredContent;assert.equal(draw.state,'captured');
   const again=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'again'}})).body.result.structuredContent;
