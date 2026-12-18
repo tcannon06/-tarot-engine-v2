@@ -19,6 +19,7 @@ import {ArchiveRepo} from './archive-git.mjs';
 import * as sup from './supplementary.mjs';
 import * as cat from './catalog.mjs';
 import * as supclar from './supclar.mjs';
+import * as csc from './csc.mjs';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
 import {History} from './history.mjs';
@@ -84,7 +85,31 @@ export class ReadingService{
   return r?{id:r.id,readingId:JSON.parse(r.registration)?.readingId??null,state:r.state}:null;
  }
  draw({request,clientRequestId}){return this.exclusive(()=>this.#draw(request,clientRequestId))}
- complete(id,body){return this.exclusive(()=>this.#complete(id,body))}
+ async complete(id,body){const out=await this.exclusive(()=>this.#complete(id,body));
+  // Primary Standard 11: add this session's cross-spread convergence (deterministic for the session; never blocks completion).
+  if(out?.state==='archived'&&!this.synthetic&&out.kind!=='supplemental'&&out.kind!=='clarifier'&&!out.heatmap){try{const r=await this.#csc();out.convergence=this.cscEngine.session(id)}catch{}}
+  return out}
+ // Cross-spread convergence (archived analysis/csc-v1.1.mjs + reporting extension). Incremental and cached.
+ async #csc(){
+  const h=this.#freshHistory(),rows=[...h.index().sessions.values()].filter(s=>s.scope==='matt_primary').flatMap(s=>s.rows);
+  this.cscEngine??=new csc.CSC();this.cscMethod??=await csc.loadMethod(this.repo.read(csc.CSC_PATH));
+  return this.cscEngine.analyze(rows,this.cscMethod);
+ }
+ async #cscQuery(q){
+  const r=await this.#csc(),fp=r.datasetFingerprint,savedAt=core.pacificNow(this.now());
+  if(q.significance==='permutation'){
+   const seed=q.seed===undefined?20261218:Math.floor(Number(q.seed))>>>0,max=q.simulations===undefined?100000:Math.min(100000,Math.max(1000,Math.floor(Number(q.simulations))));
+   const hit=csc.cached(this.repo,{fp,kind:'permutation',seed});if(hit)return {...hit,reused:true};
+   const out=this.exclusive(()=>{const t=this.cscEngine.permutation({seed,maxSimulations:max});return {...t,saved:csc.persist(this.repo,t,{kind:'permutation',savedAt})}});
+   return out;
+  }
+  if(!csc.cached(this.repo,{fp,kind:'analytic'}))await this.exclusive(()=>csc.persist(this.repo,r,{kind:'analytic',savedAt}));
+  const view=q.view??'summary',base={datasetFingerprint:fp,sessions:r.sessions,methodology:r.methodology,matrixVersions:r.matrixVersions,incremental:r.incremental,cached:!!r.cached};
+  if(view==='session'){core.require(typeof q.id==='string','id required');const v=this.cscEngine.session(q.id);if(!v)throw fail(404,'No primary Standard 11 session '+q.id);return {...base,...v}}
+  if(view==='days')return {...base,days:Object.fromEntries(Object.entries(r.days).filter(([d])=>(!q.from||d>=q.from)&&(!q.to||d<=q.to)))};
+  if(view==='groups')return {...base,groups:r.groups};
+  return {...base,totals:r.totals,excludedSpreadVersions:r.excludedSpreadVersions};
+ }
  drawSupplemental({request,spreads,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads}))}
  drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
  approveSupplemental(args){return this.exclusive(()=>this.#approveSupplemental(args))}
@@ -210,7 +235,8 @@ export class ReadingService{
    case 'monte_carlo':return h.monteCarlo(q);
    case 'reconciliation':return h.reconcile();
    case 'manual_comparison':{core.require(typeof q.id==='string','id required');return h.manualComparison(q)}
-   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison');
+   case 'csc':return this.#cscQuery(q);
+   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc');
   }
  }
  reading(id){

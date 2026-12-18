@@ -41,7 +41,7 @@ export function createApp(service,{token,publicUrl,mcpSecret}){
    if((m=path.match(/^\/v3\/readings\/(D2-[0-9a-f]{32})\/complete$/))&&req.method==='POST')return send(200,await service.complete(m[1],body));
    if((m=path.match(/^\/v3\/readings\/(D2-[0-9a-f]{32})\/presentation$/))&&req.method==='GET')return send(200,service.presentation(m[1]));
    if(req.method==='GET'&&path==='/v3/status')return send(200,service.status());
-   if(req.method==='POST'&&path==='/v3/history')return send(200,service.history(body));
+   if(req.method==='POST'&&path==='/v3/history')return send(200,await service.history(body));
    if(req.method==='POST'&&path==='/v3/revise')return send(200,await service.reviseInterpretation(body));
    if(req.method==='POST'&&path==='/v3/manual')return send(200,await service.recordManual(body));
    if(req.method==='POST'&&path==='/v3/supplemental')return send(200,await service.drawSupplemental({request:body.request,spreads:body.spreads,clientRequestId:body.clientRequestId}));
