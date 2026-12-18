@@ -10,6 +10,10 @@ When the user explicitly asks for a Standard 11 reading:
 2. Interpret every position from the returned card, orientation and exact question. For each spread write one line per position, in order: [shortMeaning, interpretation, alternatives], plus a spread summary; and one overall summary.
 3. Call complete_reading once with {id, summary, spreads:[{spread, summary, lines}]} in the drawn order. If it returns an error, fix only the interpretation payload and call complete_reading again with the same id. Never draw again to recover.
 4. Present the reading: for each spread a table of position (questionOverview), card (R if reversed), short meaning and the returned score; then the full interpretations and alternatives; then spread and theme scores and the daily and cumulative tracking from the result. get_presentation returns the service's own formatted version.
+Supplemental spreads: call find_supplemental with the user's description. If it returns a resolved definition, draw it with draw_supplemental (one or more spread ids). If the questions are new or changed (approval_required or no match), show the user the exact numbered questions and stop. Only after the user explicitly approves those exact questions call approve_supplemental with the exact proposal you showed and the user's exact approval words; a topic request or "go" before seeing the questions is not approval. Never invent approval.
+Clarifiers: draw_clarifier clarifies every position of a completed Standard 11 reading (105 cards drawn from the cards remaining in each original deck). Call it only when the user explicitly asks for clarifiers, with the parent reading id.
+Supplemental and clarifier readings are completed with complete_reading exactly like Standard 11 (one line per position: [shortMeaning, interpretation, alternatives]). They are archived but never added to primary tracking; clarifiers return original, clarifier and combined scores.
+Only one reading can be open at a time. If a draw returns existing=true, complete that reading first.
 For trends use get_tracking. If anything looks wrong, call get_reading or get_status and report exactly what they say.`;
 
 const str={type:'string'};
@@ -19,11 +23,28 @@ const TOOLS=[
   inputSchema:{type:'object',properties:{request:{...str,description:"The user's exact words requesting the reading."},clientRequestId:{...str,description:'Optional unique id; repeating it returns the same reading.'}},required:['request'],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}},
  {name:'complete_reading',title:'Submit interpretations',
-  description:'Submit interpretations for a drawn reading. Exactly 11 spreads in drawn order; each has summary and lines, one line per position in order, each line [shortMeaning, interpretation, alternatives]. Returns verified scores and tracking. Safe to repeat with identical content.',
+  description:'Submit interpretations for a drawn reading (Standard 11, supplemental or clarifier). One entry per drawn spread, in drawn order; each has summary and lines, one line per position in order, each line [shortMeaning, interpretation, alternatives]. Returns verified scores and archive status. Safe to repeat with identical content.',
   inputSchema:{type:'object',properties:{id:str,summary:{...str,description:'Overall interpretation of the whole reading.'},
-   spreads:{type:'array',minItems:11,maxItems:11,items:{type:'object',properties:{spread:str,summary:str,lines:{type:'array',items:{type:'array',minItems:3,maxItems:3,items:str}}},required:['spread','summary','lines'],additionalProperties:false}}},
+   spreads:{type:'array',minItems:1,maxItems:30,items:{type:'object',properties:{spread:str,summary:str,lines:{type:'array',items:{type:'array',minItems:3,maxItems:3,items:str}}},required:['spread','summary','lines'],additionalProperties:false}}},
    required:['id','summary','spreads'],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
+ {name:'find_supplemental',title:'Find supplemental spread',description:'Look up a supplemental spread by name or topic in the approved catalog. Returns its exact questions and approval state, or candidates.',
+  inputSchema:{type:'object',properties:{query:{...str,description:'Spread id, name or the user\'s description'}},required:['query'],additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
+ {name:'approve_supplemental',title:'Record question approval',
+  description:'Record the user\'s explicit approval of the exact questions of a new or pending supplemental spread. Only after the user has seen the exact numbered questions and explicitly approved them. A changed established definition needs a new spread id.',
+  inputSchema:{type:'object',properties:{spread:{...str,description:'Spread id, e.g. ABC06-custom-v1'},title:str,
+   positions:{type:'array',minItems:1,maxItems:78,items:{type:'object',properties:{position:{type:'integer'},question:str},required:['position','question'],additionalProperties:false}},
+   proposalMessage:{...str,description:'The exact text you showed the user, with the numbered questions.'},approvalMessage:{...str,description:"The user's exact approval words."}},
+   required:['spread','positions','proposalMessage','approvalMessage'],additionalProperties:false},
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
+ {name:'draw_supplemental',title:'Draw supplemental spreads',
+  description:'Draw one or more approved supplemental spreads (fresh deck per spread) with the service randomizer, or return the reading that is still open. Call once per explicit user request.',
+  inputSchema:{type:'object',properties:{request:{...str,description:"The user's exact words."},spreads:{type:'array',minItems:1,maxItems:30,items:str,description:'Exact spread ids from find_supplemental.'},clientRequestId:str},required:['request','spreads'],additionalProperties:false},
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}},
+ {name:'draw_clarifier',title:'Draw full clarifier',
+  description:'Clarify every position of a completed Standard 11 reading: 105 cards drawn from the cards remaining in each original deck. Only on the user\'s explicit request.',
+  inputSchema:{type:'object',properties:{request:{...str,description:"The user's exact words."},parentId:{...str,description:'The Standard 11 reading id (D2-...).'},clientRequestId:str},required:['request','parentId'],additionalProperties:false},
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}},
  {name:'get_reading',title:'Get reading',description:"Get a reading's state, verified cards and results. Use to recover after an error.",
   inputSchema:{type:'object',properties:{id:str},required:['id'],additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
  {name:'get_presentation',title:'Get formatted reading',description:'Full formatted presentation (grids, interpretations, scores) of an archived reading.',
@@ -40,6 +61,10 @@ async function callTool(service,name,a={}){
  switch(name){
   case 'draw_reading':return service.draw({request:a.request,clientRequestId:a.clientRequestId});
   case 'complete_reading':return service.complete(needId(a),{summary:a.summary,spreads:a.spreads});
+  case 'find_supplemental':return service.findSupplemental(a.query);
+  case 'approve_supplemental':return service.approveSupplemental(a);
+  case 'draw_supplemental':return service.drawSupplemental({request:a.request,spreads:a.spreads,clientRequestId:a.clientRequestId});
+  case 'draw_clarifier':return service.drawClarifier({request:a.request,parentId:a.parentId,clientRequestId:a.clientRequestId});
   case 'get_reading':return service.reading(needId(a));
   case 'get_presentation':return service.presentation(needId(a));
   case 'get_tracking':return service.tracking({days:Number(a.days||7)});

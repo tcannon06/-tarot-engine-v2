@@ -157,7 +157,7 @@ test('primary pipeline appends ledger and registry (relabelled synthetic draw)',
   const cp=JSON.parse(git(bare,'show','main:reports/latest-cumulative.json'));
   assert.notEqual(cp.path,cp0.path);assert.equal(r.tracking.cumulative.rows,JSON.parse(git(bare,'show','main:'+cp0.path)).total.rows+105);
   const reg2=JSON.parse(git(bare,'show','main:draw-v2/request-authorizations.json'));
-  assert.equal(Object.values(reg2.requests).find(v=>v.id===d.id).state,'archived');
+  assert.equal(Object.values(reg2.requests).find(v=>v.id===d.id).state,'completed');
   const tr=s.tracking({days:3});assert.equal(tr.latestSession.n,83);
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
@@ -175,7 +175,7 @@ test('MCP endpoint: secret path, tool flow, no redraw',{skip:!ROOT&&'private arc
   const note=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})});
   assert.equal(note.status,202);
   const tools=(await rpc('tools/list')).body.result.tools.map(t=>t.name);
-  assert.deepEqual(tools,['draw_reading','complete_reading','get_reading','get_presentation','get_tracking','get_status']);
+  assert.deepEqual(tools,['draw_reading','complete_reading','find_supplemental','approve_supplemental','draw_supplemental','draw_clarifier','get_reading','get_presentation','get_tracking','get_status']);
   const d=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'MCP synthetic reading'}})).body.result;
   assert.equal(d.isError,false);const draw=d.structuredContent;assert.equal(draw.state,'captured');
   const again=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'again'}})).body.result.structuredContent;

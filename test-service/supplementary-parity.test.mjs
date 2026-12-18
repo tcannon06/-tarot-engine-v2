@@ -1,0 +1,57 @@
+// Private parity for supplemental and clarifier readings already archived by the protected route:
+// the service planner must reproduce each recorded deck (remainingBefore, card membership, deck
+// sessions), the copied assembler must rebuild each archive's spreads exactly, and the copied
+// clarifier scorer must reproduce each stored score file. Skipped unless TAROT_LOG_ROOT is set.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync,readdirSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {join} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
+import {planSupplemental,planClarifier,LEGACY_INDEX,CATALOG} from '../service/supplementary.mjs';
+import {assembleSupplementary} from '../service/supplementary-assemble.mjs';
+import {scoreClarifierDelta} from '../service/clarifier-score.mjs';
+import {blob} from '../service/core.mjs';
+
+const root=process.env.TAROT_LOG_ROOT;
+const repo={read:p=>existsSync(join(root,p))?readFileSync(join(root,p)):null,git:a=>execFileSync('git',['-C',root,...a]).toString()};
+test('historical supplemental and clarifier readings replay',{skip:!root&&'private archive clone not configured'},()=>{
+ const registry=JSON.parse(repo.read('draw-v2/request-authorizations.json'));
+ const dir=join(root,'draw-v2/supplementary-captures');let n=0,clar=0,scored=0;
+ for(const id of readdirSync(dir)){
+  const reg=JSON.parse(repo.read(`draw-v2/supplementary-captures/${id}/registration.json`)),receipt=JSON.parse(repo.read(`draw-v2/supplementary-captures/${id}/receipt.json`)),t=receipt.trace;
+  if(reg.mode==='supplemental'){
+   // Catalog as registered (its blob is pinned in the registration).
+   const catalogRaw=Buffer.from(execFileSync('git',['-C',root,'log','--format=%H','-n','400','--',CATALOG]).toString().split('\n').filter(Boolean).map(c=>execFileSync('git',['-C',root,'show',c+':'+CATALOG])).find(b=>blob(b)===reg.catalogBlob)??Buffer.alloc(0));
+   if(catalogRaw.length){
+    const p=planSupplemental({catalogRaw,spreadIds:reg.spreads.map(s=>s.spread),readingId:reg.readingId,approvalCheck:false});  // historical registrations predate the approval gate
+    assert.deepEqual(p.spreads,reg.spreads,id+' registered spreads');
+    p.plan.forEach((s,i)=>{assert.equal(t.results[i].deckSession,s.deckSession);assert.equal(t.results[i].remainingBefore,s.remaining.length);assert.ok(t.results[i].cards.every(c=>s.remaining.includes(c[1])))});
+   }
+  }else{
+   const earlier=Object.fromEntries(Object.entries(registry.requests).filter(([,v])=>v.id!==id&&!(v.parent===reg.parent&&JSON.parse(repo.read(`draw-v2/supplementary-captures/${v.id}/receipt.json`)??'{"trace":{"start":"9999"}}').trace.start>t.start)));
+   const p=planClarifier({repo,registry:{requests:earlier},parentId:reg.parent,legacyIndexRaw:repo.read(LEGACY_INDEX)});
+   assert.deepEqual(p.spreads,reg.spreads,id+' clarifier spreads');
+   p.plan.forEach((s,i)=>{assert.equal(t.results[i].deckSession,s.deckSession);assert.equal(t.results[i].remainingBefore,s.remaining.length,id+' remaining '+s.spread);assert.ok(t.results[i].cards.every(c=>s.remaining.includes(c[1])),id+' card outside remaining deck')});
+   clar++;
+  }
+  // Rebuild the archive from registration, receipt and the archived interpretations.
+  const entry=Object.values(registry.requests).find(v=>v.id===id);
+  if(!entry?.archivePath||entry.proceduralExceptionPath)continue;  // hand-recorded exception archives are not assembler output
+  const arch=JSON.parse(repo.read(entry.archivePath));
+  const interpretations={summary:arch.summary,spreads:arch.spreads.map(s=>({spread:s.spread,summary:s.summary,lines:s.positions.map(x=>[x.shortMeaning,x.interpretation,x.alternatives])}))};
+  const proof=Object.fromEntries(Object.entries(arch.verification).filter(([k])=>!['externalProtectedVerification','originalArchiveBlob'].includes(k)));
+  const parentFile=reg.parent?{content:repo.read(reg.parentPath).toString(),sha:reg.parentBlob}:null;
+  const rebuilt=assembleSupplementary({verified:{reg,receipt,proof},interpretations,parentFile});
+  for(const k of ['schema','id','transportId','timestamp','drawType','registration','receipt','verification','spreads','summary'])assert.ok(isDeepStrictEqual(rebuilt[k],arch[k]),id+' '+k);
+  if(reg.mode==='clarifier'&&entry.scoreBlob){
+   const scorePath=`reports/supplementary/${reg.readingId}-scores-v1.json`,stored=JSON.parse(repo.read(scorePath));
+   const config=repo.read('draw-v2/engine/production/config/TRACK105-v1.json');
+   const s=scoreClarifierDelta({parent:JSON.parse(parentFile.content),clarifier:arch,config:JSON.parse(config),parentBlob:reg.parentBlob,clarifierBlob:entry.archiveBlob,configBlob:blob(config)});
+   assert.ok(isDeepStrictEqual(s,stored),id+' clarifier scores');scored++;
+  }
+  n++;
+ }
+ console.log('supplementary archives rebuilt:',n,'clarifier plans:',clar,'clarifier scores reproduced:',scored);
+ assert.ok(n>=4&&clar>=1&&scored>=1);
+});

@@ -89,7 +89,7 @@ export function buildArchive({config,reg,receipt,sub,verification,testing=false,
   require(r.cards===105&&r.metrics.full.eligible===89&&r.metrics.adjusted.eligible===83,'Unexpected scoring coverage');
   const report=aggregateReport(e.report(db,b.dataset,h),{includeTesting:testing}),presentation=standardPresentation(completed.body,{requireFields});
   require(report.total.sessions===1&&presentation.sections.length===11&&presentation.sections.reduce((n,s)=>n+s.rows.length,0)===105,'Report/presentation coverage');
-  return {schema:2,id,historicalLedgerEligible:!testing,kind:testing?'synthetic-transport-replay':'primary-tracking',registration:testing?null:reg,
+  return {schema:2,id,historicalLedgerEligible:!testing,kind:testing?'synthetic-transport-replay':'primary-tracking',registration:reg,
    serviceTransport:m,serviceVerification:verification,receipt:r,completed,report,presentation};
  }finally{db.close();rmSync(dir,{recursive:true,force:true})}
 }

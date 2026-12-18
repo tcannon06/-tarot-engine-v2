@@ -43,7 +43,15 @@ class LedgerParity(unittest.TestCase):
                         expected = {p for p in changed if p != archive}
                         self.assertEqual(set(files), expected)
                         for path, data in files.items():
-                            self.assertEqual(data, git(ROOT, "show", f"{commit}:{path}"), path)
+                            expected_bytes = git(ROOT, "show", f"{commit}:{path}")
+                            if path == "draw-v2/request-authorizations.json":
+                                # The service then marks its own entry completed in the same commit.
+                                reg = json.loads(expected_bytes)
+                                for v in reg["requests"].values():
+                                    if v.get("transport") == "service-direct-v5" and v.get("presentation") == "service_returned" and v.get("id") == result["id"]:
+                                        v["state"] = "archived"; del v["presentation"]
+                                expected_bytes = (json.dumps(reg, indent=2, ensure_ascii=False) + "\n").encode()
+                            self.assertEqual(data, expected_bytes, path)
                         self.assertEqual(result["id"], json.loads(raw)["id"])
                     finally:
                         git(ROOT, "worktree", "remove", "--force", wt)

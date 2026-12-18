@@ -16,6 +16,9 @@ import {isDeepStrictEqual} from 'node:util';
 import * as e from '../runtime.mjs';
 import * as core from './core.mjs';
 import {ArchiveRepo} from './archive-git.mjs';
+import * as sup from './supplementary.mjs';
+import {assembleSupplementary} from './supplementary-assemble.mjs';
+import {scoreClarifierDelta} from './clarifier-score.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const REGISTRY='draw-v2/request-authorizations.json';
@@ -44,6 +47,7 @@ export class ReadingService{
    CREATE TABLE IF NOT EXISTS v5_event(seq INTEGER PRIMARY KEY AUTOINCREMENT,reading TEXT NOT NULL,at TEXT NOT NULL,event TEXT NOT NULL,detail TEXT);
    CREATE TRIGGER IF NOT EXISTS immutable_v5_event_UPDATE BEFORE UPDATE ON v5_event BEGIN SELECT RAISE(ABORT,'append only'); END;
    CREATE TRIGGER IF NOT EXISTS immutable_v5_event_DELETE BEFORE DELETE ON v5_event BEGIN SELECT RAISE(ABORT,'append only'); END;`);
+  if(!this.db.prepare('PRAGMA table_info(v5_reading)').all().some(c=>c.name==='kind'))this.db.exec("ALTER TABLE v5_reading ADD COLUMN kind TEXT NOT NULL DEFAULT 'standard'");
   this.repo.init();
   this.configRaw=this.repo.read(CONFIG);this.overviewsRaw=this.repo.read(OVERVIEWS);
   if(!this.configRaw||core.blob(this.configRaw)!==core.PINS.config)throw new Error('Pinned TRACK105 configuration missing or changed in archive');
@@ -51,9 +55,11 @@ export class ReadingService{
   this.config=JSON.parse(this.configRaw);this.overviews=JSON.parse(this.overviewsRaw);
   const b=structuredClone(this.config);if(this.synthetic){b.dataset='synthetic-transport-replay';b.testing=true}
   this.configHash=e.register(this.db,b).configHash;
-  this.serviceBlobs=Object.fromEntries(['service.mjs','core.mjs','draw.py','ledger.py','archive-git.mjs','interpretation.mjs'].map(f=>[f,core.blob(readFileSync(join(HERE,f)))]));
+  this.serviceBlobs=Object.fromEntries(['service.mjs','core.mjs','draw.py','ledger.py','archive-git.mjs','interpretation.mjs','supplementary.mjs','supplementary-assemble.mjs','draw_supplementary.py','resolver.mjs','clarifier-score.mjs'].map(f=>[f,core.blob(readFileSync(join(HERE,f)))]));
   for(const [k,f] of [['runtime','../runtime.mjs'],['reporting','../reporting.mjs'],['standardOutput','../bridge/standard-output.mjs'],['chartData','../bridge/chart-data.mjs'],['interpretation','interpretation.mjs'],['runner','../draw-transport-v2/runner.py']])
    if(core.blob(readFileSync(join(HERE,f)))!==core.PINS[k])throw new Error('Pinned module changed: '+f);
+  for(const [k,f] of [['resolver','resolver.mjs'],['clarifierScore','clarifier-score.mjs'],['capture','../protected-archive-worker/supplementary_capture.py']])
+   if(core.blob(readFileSync(join(HERE,f)))!==sup.PINS[k])throw new Error('Pinned module changed: '+f);
   return this;
  }
  // Serialize every mutating operation; one reading pipeline at a time.
@@ -61,16 +67,28 @@ export class ReadingService{
  row(id){const r=this.db.prepare('SELECT * FROM v5_reading WHERE id=?').get(id);if(!r)throw fail(404,'Unknown reading');return r}
  set(id,fields){const k=Object.keys(fields);this.db.prepare('UPDATE v5_reading SET '+k.map(x=>x+'=?').join(',')+' WHERE id=?').run(...k.map(x=>fields[x]),id)}
  event(id,event,detail=null){this.db.prepare('INSERT INTO v5_event(reading,at,event,detail) VALUES(?,?,?,?)').run(id,this.now().toISOString(),event,detail&&JSON.stringify(detail))}
- prefix(id){return this.synthetic?'qa/service-v5/'+id+'/':'draw-v2/service-captures/'+id+'/'}
- regPath(id){return this.synthetic?this.prefix(id)+'registration.json':'draw-v2/registrations/'+id+'/registration.json'}
+ kindOf(id){return this.db.prepare('SELECT kind FROM v5_reading WHERE id=?').get(id)?.kind??'standard'}
+ prefix(id,kind=this.kindOf(id)){return this.synthetic?'qa/service-v5/'+id+'/':kind==='standard'?'draw-v2/service-captures/'+id+'/':'draw-v2/supplementary-captures/'+id+'/'}
+ regPath(id,kind=this.kindOf(id)){return this.synthetic||kind!=='standard'?this.prefix(id,kind)+'registration.json':'draw-v2/registrations/'+id+'/registration.json'}
 
  // ---- public operations -------------------------------------------------------------
  draw({request,clientRequestId}){return this.exclusive(()=>this.#draw(request,clientRequestId))}
  complete(id,body){return this.exclusive(()=>this.#complete(id,body))}
+ drawSupplemental({request,spreads,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads}))}
+ drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
+ approveSupplemental(args){return this.exclusive(()=>this.#approveSupplemental(args))}
+ findSupplemental(query){
+  this.repo.sync();const catalog=JSON.parse(this.repo.read(sup.CATALOG)),r=sup.resolveSupplemental(catalog,query);
+  const view=d=>({spread:d.spread,title:d.title??null,cardCount:d.cardCount,approval:sup.questionApprovalStatus(d),positions:Array.isArray(d.positions)?d.positions.map(p=>({position:p.position,question:p.question})):null});
+  if(r.definition)return {state:r.state,definition:view(r.definition)};
+  return {state:r.state,candidates:r.candidates.map(s=>view(catalog.spreads.find(d=>d.spread===s))),note:r.state==='archive_lookup_required'?'No cataloged definition matches. Propose exact questions to the user and, only after the user explicitly approves them, call approve_supplemental.':undefined};
+ }
  retryPending(){return this.exclusive(()=>this.#retryPending())}
  reading(id){
   const r=this.row(id),out={id,state:r.state,createdAt:r.created_at};
-  if(r.receipt)out.draw=core.drawView(JSON.parse(r.registration),JSON.parse(r.receipt),this.overviews);
+  out.kind=r.kind;
+  if(r.receipt){const reg=JSON.parse(r.registration),rc=JSON.parse(r.receipt);
+   out.draw=r.kind==='standard'?core.drawView(reg,rc,this.overviews):sup.drawView(reg,rc,reg.parent?this.#parentArchive(reg):null);}
   if(r.completion)out.result=JSON.parse(r.completion);
   if(r.error)out.error=r.error;
   return out;
@@ -78,7 +96,14 @@ export class ReadingService{
  presentation(id){
   const r=this.row(id);if(!r.archive_path)throw fail(409,'Reading not completed');
   const a=JSON.parse(this.repo.read(r.archive_path)??'null');if(!a)throw fail(503,'Archive not available locally');
-  return {id,markdown:a.presentation.markdown,themeSnapshot:a.presentation.themeSnapshot};
+  if(r.kind==='standard')return {id,markdown:a.presentation.markdown,themeSnapshot:a.presentation.themeSnapshot};
+  const c=JSON.parse(r.completion??'{}'),esc=x=>String(x??'').replace(/\|/g,'\\|').replace(/\r?\n/g,' '),card=(n,o)=>esc(n)+(o==='R'?' R':'');
+  const md=a.spreads.map((s,i)=>{const sc=c.scores?.spreads?.[s.spread];
+   return ['### '+esc(s.spread)+(sc?` (clarifier ${sc.clarifier.toFixed(2)}, combined ${sc.combined.toFixed(2)})`:''),
+    r.kind==='clarifier'?'| Position | Original | Clarifier | Meaning |\n|---|---|---|---|':'| Position | Card | Meaning |\n|---|---|---|',
+    ...s.positions.map(p=>'| '+[esc(p.questionOverview??p.question),...(r.kind==='clarifier'?[card(p.originalCard,p.originalOrientation)]:[]),card(p.card,p.orientation),esc(p.shortMeaning)].join(' | ')+' |'),
+    ...s.positions.map(p=>'**'+p.position+'. '+esc(p.question)+'** — '+card(p.card,p.orientation)+'\n\n'+p.interpretation+'\n\nAlternative: '+p.alternatives),s.summary].join('\n\n')});
+  return {id,readingId:a.id,kind:r.kind,markdown:[...md,'### Overall interpretation',a.summary].join('\n\n')};
  }
  status(){
   const open=this.db.prepare("SELECT id,state FROM v5_reading WHERE state NOT IN ('archived','failed') ORDER BY created_at").all();
@@ -104,14 +129,7 @@ export class ReadingService{
  #draw(request,clientRequestId){
   core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
   core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w.:-]{1,100}$/.test(clientRequestId)),'Invalid clientRequestId');
-  if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r){this.#recover(r.id);return {...this.reading(r.id),existing:true}}}
-  const open=this.db.prepare("SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') ORDER BY created_at LIMIT 1").get();
-  if(open){
-   this.#recover(open.id);const v=this.reading(open.id);
-   if(v.state==='interrupted')throw fail(409,'A previous draw '+open.id+' was interrupted with unknown outcome. It must be reviewed before another draw; it will never be redrawn.');
-   if(['captured','completed','archive_pending'].includes(v.state))return {...v,existing:true,note:'An earlier reading is still open. These are its verified cards; complete it before a new draw.'};
-   throw fail(503,'Reading '+open.id+' is '+v.state+' and the private archive could not be reached to finish it. Retry shortly; no new cards will be drawn until it is resolved.');
-  }
+  const gate=this.#openGate(clientRequestId);if(gate)return gate;
   const id='D2-'+randomUUID().replaceAll('-',''),registeredAt=core.pacificNow(this.now());
   const reg=core.registration({id,config:this.config,configRaw:this.configRaw,request,registeredAt,serviceBlobs:this.serviceBlobs});
   e.intent(this.db,id,this.configHash);
@@ -121,9 +139,71 @@ export class ReadingService{
   this.#execute(id);
   return this.reading(id);
  }
+ // Idempotent replay of a client request id, and the one-open-reading rule across all kinds.
+ #openGate(clientRequestId){
+  core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w.:-]{1,100}$/.test(clientRequestId)),'Invalid clientRequestId');
+  if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r){this.#recover(r.id);return {...this.reading(r.id),existing:true}}}
+  const open=this.db.prepare("SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') ORDER BY created_at LIMIT 1").get();
+  if(!open)return null;
+  this.#recover(open.id);const v=this.reading(open.id);
+  if(v.state==='interrupted')throw fail(409,'A previous draw '+open.id+' was interrupted with unknown outcome. It must be reviewed before another draw; it will never be redrawn.');
+  if(['captured','completed','archive_pending'].includes(v.state))return {...v,existing:true,note:'An earlier '+v.kind+' reading is still open. These are its verified cards; complete it (with the matching complete tool) before any new draw.'};
+  throw fail(503,'Reading '+open.id+' is '+v.state+' and the private archive could not be reached to finish it. Retry shortly; no new cards will be drawn until it is resolved.');
+ }
+ #drawSupplementary(kind,request,clientRequestId,{spreads,parentId}){
+  core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
+  const gate=this.#openGate(clientRequestId);if(gate)return gate;
+  this.repo.sync();
+  const id='D2-'+randomUUID().replaceAll('-',''),registeredAt=core.pacificNow(this.now()),date=registeredAt.slice(0,10);
+  let planned,readingId;
+  if(kind==='supplemental'){
+   core.require(Array.isArray(spreads)&&spreads.every(x=>typeof x==='string'),'List the supplemental spread ids to draw');
+   const cards=JSON.parse(this.repo.read(sup.CATALOG)).spreads.filter(d=>spreads.includes(d.spread)).reduce((n,d)=>n+d.cardCount,0);
+   readingId=sup.readingName(kind,{spreads,id,date,cards});
+   planned=sup.planSupplemental({catalogRaw:this.repo.read(sup.CATALOG),spreadIds:spreads,readingId});
+  }else{
+   readingId=sup.readingName(kind,{id,date});
+   planned=sup.planClarifier({repo:this.repo,registry:this.synthetic?{requests:{}}:JSON.parse(this.repo.read(REGISTRY)),parentId,legacyIndexRaw:this.repo.read(sup.LEGACY_INDEX),synthetic:this.synthetic,qaPrefix:x=>this.prefix(x,'standard')});
+  }
+  const reg=sup.registration({id,readingId,mode:kind,request,registeredAt,planned,parentId});
+  this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'registered',JSON.stringify(reg),kind);
+  this.event(id,'registered');
+  this.#reserve(id);this.#execute(id);
+  return this.reading(id);
+ }
+ // Re-derive the deck plan from the archive immediately before randomization and require that it
+ // still matches the registration (catalog, approval, parent and earlier clarifiers unchanged).
+ #plan(id,reg){
+  this.repo.sync();
+  if(reg.mode==='supplemental'){
+   const catalogRaw=this.repo.read(sup.CATALOG),p=sup.planSupplemental({catalogRaw,spreadIds:reg.spreads.map(s=>s.spread),readingId:reg.readingId});
+   if(p.catalogBlob!==reg.catalogBlob||!isDeepStrictEqual(p.spreads,reg.spreads))throw fail(409,'The supplemental definitions changed after registration; no cards were drawn');
+   return p.plan;
+  }
+  const registry=this.synthetic?{requests:{}}:JSON.parse(this.repo.read(REGISTRY));
+  if(!this.synthetic)for(const [k,v] of Object.entries(registry.requests))if(v.id===id)delete registry.requests[k];
+  const p=sup.planClarifier({repo:this.repo,registry,parentId:reg.parent,legacyIndexRaw:this.repo.read(sup.LEGACY_INDEX),synthetic:this.synthetic,qaPrefix:x=>this.prefix(x,'standard')});
+  if(p.parentPath!==reg.parentPath||core.blob(p.parentRaw)!==reg.parentBlob||!isDeepStrictEqual(p.spreads,reg.spreads))throw fail(409,'The parent reading changed after registration; no cards were drawn');
+  return p.plan;
+ }
+ #parentArchive(reg){const raw=this.repo.read(reg.parentPath);core.require(raw&&core.blob(raw)===reg.parentBlob,'Parent archive changed');return JSON.parse(raw)}
+ #approveSupplemental({spread,title,positions,proposalMessage,approvalMessage}){
+  core.require(typeof spread==='string'&&/^[A-Za-z0-9_-]{2,60}$/.test(spread),'Spread id required (letters, digits, - or _)');
+  core.require([proposalMessage,approvalMessage].every(x=>typeof x==='string'&&x.trim()),'The exact proposal shown to the user and the user\'s exact approval message are required');
+  const approvedAt=core.pacificNow(this.now());
+  const {commit,result}=this.repo.transact(repo=>{
+   const catalog=JSON.parse(repo.read(sup.CATALOG)),old=catalog.spreads.find(d=>d.spread===spread),q=sup.orderedQuestions(positions);
+   const proposal={...(old?structuredClone(old):{}),spread,cardCount:q.length,positions:q,...(title?{title}:{}),
+    source:old?.source??{path:sup.CATALOG,kind:'explicit_user_approved_new_definition',date:approvedAt.slice(0,10),request:proposalMessage.slice(0,500)}};
+   delete proposal.questionApproval;delete proposal.questionApprovalEvidence;
+   const next=sup.applyApprovedDefinition(catalog,{proposal,approval:{kind:'explicit_user_question_approval',spread,positions:q,proposalMessage,approvalMessage,approvedAt}});
+   return {files:{[sup.CATALOG]:pretty(next)},message:'Record explicit user approval of exact questions for '+spread,result:{spread,cardCount:q.length,approvedAt}};
+  });
+  return {...result,state:'approved',catalogCommit:commit,note:'Approved exactly as shown. It can now be drawn with draw_supplemental.'};
+ }
  #reserve(id){
-  const r=this.row(id),reg=JSON.parse(r.registration),regRaw=pretty(reg);
-  const reservation=core.encode({id,registrationBlob:core.blob(regRaw),host:'service',transport:core.TRANSPORT,state:'executing'});
+  const r=this.row(id),reg=JSON.parse(r.registration),regRaw=pretty(reg),kind=r.kind,transport=kind==='standard'?core.TRANSPORT:sup.TRANSPORT;
+  const reservation=core.encode({id,registrationBlob:core.blob(regRaw),host:'service',transport,state:'executing',...(kind==='standard'?{}:{readingId:reg.readingId,mode:reg.mode})});
   const {commit}=this.repo.transact(repo=>{
    if(repo.exists(this.prefix(id)+'reservation.json')){
     if(!repo.read(this.prefix(id)+'reservation.json').equals(reservation))throw fail(409,'Conflicting reservation in archive');
@@ -134,7 +214,9 @@ export class ReadingService{
     const registry=JSON.parse(repo.read(REGISTRY));
     const blocking=Object.entries(registry.requests).filter(([k,v])=>k!==reg.authorizationKey&&!TERMINAL.has(v.state));
     if(blocking.length)throw fail(409,'Another reading is outstanding in the archive ('+blocking.map(([,v])=>v.id).join(', ')+'); it must be completed or reconciled first');
-    registry.requests[reg.authorizationKey]={id,state:'reserved',transport:core.TRANSPORT,serviceBlobs:reg.serviceBlobs,registrationBlob:core.blob(regRaw),reservationBlob:core.blob(reservation)};
+    registry.requests[reg.authorizationKey]=kind==='standard'
+     ?{id,state:'reserved',transport,serviceBlobs:reg.serviceBlobs,registrationBlob:core.blob(regRaw),reservationBlob:core.blob(reservation)}
+     :{id,readingId:reg.readingId,mode:reg.mode,state:'reserved',transport,pins:reg.pins,...(reg.parent?{parent:reg.parent}:{}),serviceBlobs:this.serviceBlobs,registrationBlob:core.blob(regRaw),reservationBlob:core.blob(reservation)};
     files[REGISTRY]=pretty(registry);
    }
    return {files,message:'Reserve service draw '+id+' before randomization'};
@@ -147,7 +229,8 @@ export class ReadingService{
   if(!existsSync(file)){
    if(existsSync(marker)){this.set(id,{state:'interrupted',error:'Draw started but no receipt was saved; outcome unknown. Never redrawn.'});this.event(id,'interrupted');throw fail(409,'Draw '+id+' was interrupted with unknown outcome; it will not be redrawn')}
    const meta={registrationBlob:core.blob(pretty(reg)),reservationBlob:core.blob(this.repo.read(this.prefix(id)+'reservation.json')??Buffer.alloc(0)),host:'service'};
-   try{execFileSync(this.python,[join(HERE,'draw.py'),'--id',id,'--mode',this.synthetic?'synthetic':'primary','--dir',this.receipts],{input:JSON.stringify(meta),stdio:['pipe','pipe','pipe'],maxBuffer:64<<20})}
+   const standard=r.kind==='standard',input=standard?meta:{registration:reg,plan:this.#plan(id,reg),meta};
+   try{execFileSync(this.python,[join(HERE,standard?'draw.py':'draw_supplementary.py'),'--id',id,'--mode',this.synthetic?'synthetic':'primary','--dir',this.receipts],{input:JSON.stringify(input),stdio:['pipe','pipe','pipe'],maxBuffer:64<<20})}
    catch(err){if(!existsSync(file)){this.set(id,{state:'interrupted',error:'Draw process failed: '+String(err.stderr||err.message).slice(0,200)});this.event(id,'interrupted');throw fail(500,'Draw process failed for '+id+'; it will not be redrawn')}}
   }
   const raw=readFileSync(file),receipt=JSON.parse(raw);
@@ -168,7 +251,7 @@ export class ReadingService{
    return {files,message:'Preserve service capture '+id};
   });
   if(receipt.trace.failed){this.set(id,{state:'failed',receipt_commit:commit,error:'Draw failed and was preserved; not redrawn'});this.event(id,'failed_preserved',{commit});throw fail(500,'Draw failed and was preserved; not redrawn')}
-  const got=e.status(this.db,id);
+  const got=this.kindOf(id)==='standard'?e.status(this.db,id):{state:'n/a'};
   if(got.state==='registered_or_interrupted')e.capture(this.db,id,{trace:receipt.trace,executionOutput:receipt.executionOutput,pythonCode:receipt.pythonCode});
   this.set(id,{state:'captured',receipt_commit:commit});this.event(id,'captured',{commit});
  }
@@ -192,12 +275,12 @@ export class ReadingService{
   if(['registered','reserved','drawn'].includes(r.state))this.#recover(id);
   const s=this.row(id);
   core.require(['captured','completed','archive_pending','archived'].includes(s.state),'Reading '+id+' is '+s.state+' and cannot be completed');
-  const reg=JSON.parse(s.registration),receipt=JSON.parse(s.receipt);
-  const sub=core.submission(reg,receipt,this.overviews,body);
+  const reg=JSON.parse(s.registration),receipt=JSON.parse(s.receipt),standard=s.kind==='standard';
+  const sub=standard?core.submission(reg,receipt,this.overviews,body):this.#supplementarySubmission(id,reg,receipt,body);
   if(s.submission){
    if(!isDeepStrictEqual(JSON.parse(s.submission),sub))throw fail(409,'This reading was already completed with different interpretations; originals are immutable');
   }else{
-   e.complete(this.db,id,sub);
+   if(standard)e.complete(this.db,id,sub);
    this.set(id,{submission:JSON.stringify(sub),state:'completed'});this.event(id,'scored');this.crashPoint('after_score');
   }
   if(this.row(id).state!=='archived')this.#archive(id);
@@ -205,7 +288,61 @@ export class ReadingService{
   if(done.state!=='archived')return {...JSON.parse(done.completion),archive:'pending',note:'Scores are verified and stored. Archive commit will retry automatically.'};
   return JSON.parse(done.completion);
  }
+ #supplementarySubmission(id,reg,receipt,body){
+  core.require(body&&typeof body.summary==='string'&&Array.isArray(body.spreads),'Interpretation body required');
+  const interpretations={summary:body.summary,spreads:body.spreads.map(x=>({spread:x?.spread,summary:x?.summary,lines:x?.lines}))};
+  try{this.#assemble(id,reg,receipt,interpretations)}catch(err){throw fail(400,'Interpretation rejected: '+err.message)}
+  return interpretations;
+ }
+ #proof(id,r,reg){
+  return {id,readingId:reg.readingId,status:'service_verified',transport:sup.TRANSPORT,registrationBlob:core.blob(pretty(reg)),
+   reservationBlob:core.blob(this.repo.read(this.prefix(id)+'reservation.json')??Buffer.alloc(0)),receiptBlob:core.blob(Buffer.from(r.receipt)),
+   receiptSha256:core.sha(Buffer.from(r.receipt)),captureCommit:r.receipt_commit,reservationCommit:r.reservation_commit,historicalLedgerEligible:false};
+ }
+ #assemble(id,reg,receipt,interpretations){
+  const r=this.row(id),parentRaw=reg.parent?this.repo.read(reg.parentPath):null;
+  if(reg.parent)core.require(parentRaw&&core.blob(parentRaw)===reg.parentBlob,'Parent archive changed');
+  const a=assembleSupplementary({verified:{reg,receipt,proof:this.#proof(id,r,reg)},interpretations,parentFile:reg.parent?{content:parentRaw.toString('utf8'),sha:reg.parentBlob}:null});
+  // Verified by this service, not by the retired external GitHub job proof.
+  a.verification.externalProtectedVerification=false;a.verification.serviceVerified=true;a.source='Service capture (pinned supplementary selection) and complete original interpretation';
+  return {archive:a,parentRaw};
+ }
+ #archiveSupplementary(id){
+  const r=this.row(id),reg=JSON.parse(r.registration),receipt=JSON.parse(r.receipt),{archive,parentRaw}=this.#assemble(id,reg,receipt,JSON.parse(r.submission));
+  const bytes=pretty(archive),archiveBlob=core.blob(bytes),date=archive.timestamp.slice(0,10);
+  const path=this.synthetic?this.prefix(id)+'archive.json':`readings/${date}/${archive.id}.json`;
+  const scorePath=this.synthetic?this.prefix(id)+'scores.json':`reports/supplementary/${archive.id}-scores-v1.json`;
+  let scores=null,scoreBytes=null;
+  if(reg.mode==='clarifier'){
+   const parent=JSON.parse(parentRaw),config=this.configRaw;
+   scores=scoreClarifierDelta({parent,clarifier:archive,config:JSON.parse(config),parentBlob:reg.parentBlob,clarifierBlob:archiveBlob,configBlob:core.blob(config)});
+   core.require(scores.counts.originalMatrixLookups===0&&scores.counts.clarifierMatrixLookups===89&&scores.counts.missing===0&&scores.adjusted.total.n===83&&scores.full.total.n===89,'Invalid stored score reuse');
+   scoreBytes=pretty(scores);
+  }
+  const view=sc=>sc&&{total:sc.total,equalSpread:sc.equalSpread,themeBalanced:sc.themeBalanced,spreads:sc.spreads,themes:sc.themes};
+  const completion={id,readingId:archive.id,kind:reg.mode,state:'archived',archivePath:path,...(reg.parent?{parent:reg.parent}:{}),
+   scores:scores?{note:'Clarifier scores: original (stored), clarifier and combined (equal weight per position). Not added to primary tracking.',adjusted:view(scores.adjusted),full:view(scores.full),spreads:Object.fromEntries(Object.entries(scores.adjusted.spreads).map(([k,v])=>[k,v]))}:null,
+   tracking:null,note:reg.mode==='supplemental'?'Supplemental readings are archived but not scored or added to primary tracking.':'Clarifiers are excluded from primary tracking.'};
+  try{
+   const {commit}=this.repo.transact(repo=>{
+    if(repo.exists(path)){if(!repo.read(path).equals(bytes))throw fail(500,'Archive holds a different record for '+id);return {files:null}}
+    const files={[path]:bytes};if(scoreBytes)files[scorePath]=scoreBytes;
+    if(!this.synthetic){
+     const registry=JSON.parse(repo.read(REGISTRY)),entry=registry.requests[reg.authorizationKey];
+     if(!entry||entry.id!==id)throw fail(500,'Registry entry missing for '+id);
+     Object.assign(entry,{state:'completed',presentation:'service_returned',archiveBlob,archivePath:path,...(scoreBytes?{scoreBlob:core.blob(scoreBytes)}:{}),serviceVerification:archive.verification});
+     files[REGISTRY]=pretty(registry);
+    }
+    return {files,message:'Archive service '+reg.mode+' reading '+archive.id+(this.synthetic?' (synthetic QA)':'')};
+   });
+   const done={...completion,archiveCommit:commit};
+   this.set(id,{state:'archived',archive_path:path,archive_commit:commit,completion:JSON.stringify(done),error:null});this.event(id,'archived',{commit});
+  }catch(err){
+   this.set(id,{state:'archive_pending',completion:JSON.stringify({...completion,state:'scored'}),error:String(err.message).slice(0,300)});this.event(id,'archive_retry',{error:String(err.message).slice(0,300)});
+  }
+ }
  #archive(id){
+  if(this.kindOf(id)!=='standard')return this.#archiveSupplementary(id);
   const r=this.row(id),reg=JSON.parse(r.registration),receipt=JSON.parse(r.receipt),sub=JSON.parse(r.submission),raw=Buffer.from(r.receipt);
   const verification={status:'service_verified',id,authorizationKey:reg.authorizationKey,transport:core.TRANSPORT,receiptPath:this.prefix(id)+'receipt.json',
    receiptBlob:core.blob(raw),receiptCommit:r.receipt_commit,reservationCommit:r.reservation_commit,runnerBlob:core.PINS.runner,serviceBlobs:this.serviceBlobs};
@@ -226,6 +363,8 @@ export class ReadingService{
      mkdirSync(dirname(repo.path(path)),{recursive:true});writeFileSync(repo.path(path),bytes);
      const out=JSON.parse(execFileSync(this.python,[join(HERE,'ledger.py'),'--root',repo.dir,'--archive',path,'--registry-key',reg.authorizationKey],{maxBuffer:512<<20}).toString());
      for(const [p,text] of Object.entries(out.files))files[p]=Buffer.from(text,'utf8');
+     // Earlier transports treat only 'completed' as terminal; the result is returned to the caller here.
+     const registry=JSON.parse(out.files[REGISTRY]);Object.assign(registry.requests[reg.authorizationKey],{state:'completed',presentation:'service_returned'});files[REGISTRY]=pretty(registry);
      summary=out.summary;
     }
     return {files,message:'Archive service reading '+id+(this.synthetic?' (synthetic QA)':' and append ledger'),result:summary};
