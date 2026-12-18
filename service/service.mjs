@@ -17,6 +17,8 @@ import * as e from '../runtime.mjs';
 import * as core from './core.mjs';
 import {ArchiveRepo} from './archive-git.mjs';
 import * as sup from './supplementary.mjs';
+import * as cat from './catalog.mjs';
+import * as supclar from './supclar.mjs';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
 import {History} from './history.mjs';
@@ -59,7 +61,7 @@ export class ReadingService{
   this.historyIndex=new History(this.repo);this.lastSync=Date.now();
   const b=structuredClone(this.config);if(this.synthetic){b.dataset='synthetic-transport-replay';b.testing=true}
   this.configHash=e.register(this.db,b).configHash;
-  this.serviceBlobs=Object.fromEntries(['service.mjs','core.mjs','draw.py','ledger.py','archive-git.mjs','interpretation.mjs','supplementary.mjs','supplementary-assemble.mjs','draw_supplementary.py','resolver.mjs','clarifier-score.mjs'].map(f=>[f,core.blob(readFileSync(join(HERE,f)))]));
+  this.serviceBlobs=Object.fromEntries(['service.mjs','core.mjs','draw.py','ledger.py','archive-git.mjs','interpretation.mjs','supplementary.mjs','supplementary-assemble.mjs','draw_supplementary.py','resolver.mjs','clarifier-score.mjs','catalog.mjs','supclar.mjs'].map(f=>[f,core.blob(readFileSync(join(HERE,f)))]));
   for(const [k,f] of [['runtime','../runtime.mjs'],['reporting','../reporting.mjs'],['standardOutput','../bridge/standard-output.mjs'],['chartData','../bridge/chart-data.mjs'],['interpretation','interpretation.mjs'],['runner','../draw-transport-v2/runner.py']])
    if(core.blob(readFileSync(join(HERE,f)))!==core.PINS[k])throw new Error('Pinned module changed: '+f);
   for(const [k,f] of [['resolver','resolver.mjs'],['clarifierScore','clarifier-score.mjs'],['capture','../protected-archive-worker/supplementary_capture.py']])
@@ -156,16 +158,17 @@ export class ReadingService{
   if(!path){const r=this.historyIndex.index().registry,e=Object.values(r).find(v=>v.readingId===id||v.id===id);path=e?.archivePath??null}
   core.require(path&&this.repo.exists(path),'No archived reading found for '+id);
   const raw=this.repo.read(path),a=JSON.parse(raw);
-  const recs=a.completed?.body?.records?a.completed.body.records.map(s=>({spread:s.spread,positions:s.positions})):['supplementary-batch-v1','clarifier-batch-v1','manual-reading-v1'].includes(a.schema)?a.spreads:null;
+  const recs=a.completed?.body?.records?a.completed.body.records.map(s=>({spread:s.spread,positions:s.positions})):['supplementary-batch-v1','clarifier-batch-v1','supplemental-clarifier-batch-v1','manual-reading-v1'].includes(a.schema)?a.spreads:null;
   if(!recs)throw fail(409,'Revisions are supported for service-era Standard 11, supplemental and clarifier archives; this archive uses an older format');
   const readingId=a.id;
   core.require(spreads.length===recs.length,`Expected ${recs.length} spreads in drawn order`);
   const out=recs.map((s,i)=>{const v=spreads[i];
    core.require(v?.spread===s.spread&&typeof v.summary==='string'&&v.summary.trim()&&Array.isArray(v.lines)&&v.lines.length===s.positions.length,`Spread ${i+1} must be ${s.spread} with a summary and ${s.positions.length} lines`);
    return {spread:s.spread,summary:v.summary,positions:s.positions.map((p,j)=>{const l=v.lines[j];
-    core.require(Array.isArray(l)&&l.length===3&&l.every(x=>typeof x==='string'&&x.trim()),`${s.spread} position ${j+1}: line must be [shortMeaning, interpretation, alternatives]`);
+    const n=a.schema==='supplemental-clarifier-batch-v1'?4:3;
+    core.require(Array.isArray(l)&&l.length===n&&l.every(x=>typeof x==='string'&&x.trim()),`${s.spread} position ${j+1}: line must be [shortMeaning, interpretation, alternatives${n===4?', combinedInterpretation':''}]`);
     return {position:p.position,question:p.question,...(p.questionOverview?{questionOverview:p.questionOverview}:{}),card:p.card,orientation:p.orientation,
-     ...(p.originalCard?{originalCard:p.originalCard,originalOrientation:p.originalOrientation}:{}),shortMeaning:l[0],interpretation:l[1],alternatives:l[2]}})};
+     ...(p.originalCard?{originalCard:p.originalCard,originalOrientation:p.originalOrientation}:{}),...(p.label?{labelScore:p.labelScore,label:p.label}:{}),shortMeaning:l[0],interpretation:l[1],alternatives:l[2],...(n===4?{combinedInterpretation:l[3]}:{})}})};
   });
   const quality=requireQuality(out.flatMap(s=>s.positions));
   const dir='interpretation-revisions/'+readingId+'/';
@@ -182,7 +185,8 @@ export class ReadingService{
   return {readingId,state:'revision_saved',...result,commit,quality:{passed:quality.passed,notes:quality.notes},note:'Saved beside the original; the original interpretations and all scores are unchanged.'};
  }
  findSupplemental(query){
-  this.repo.sync();const catalog=JSON.parse(this.repo.read(sup.CATALOG)),r=sup.resolveSupplemental(catalog,query);
+  this.repo.sync();const catalog=JSON.parse(this.repo.read(sup.CATALOG));try{return cat.find(catalog,query,core.pacificNow(this.now()).slice(0,10))}catch(err){throw fail(400,err.message)}
+  const r=sup.resolveSupplemental(catalog,query);
   const view=d=>({spread:d.spread,title:d.title??null,cardCount:d.cardCount,approval:sup.questionApprovalStatus(d),positions:Array.isArray(d.positions)?d.positions.map(p=>({position:p.position,question:p.question})):null});
   if(r.definition)return {state:r.state,definition:view(r.definition)};
   return {state:r.state,candidates:r.candidates.map(s=>view(catalog.spreads.find(d=>d.spread===s))),note:r.state==='archive_lookup_required'?'No cataloged definition matches. Propose exact questions to the user and, only after the user explicitly approves them, call approve_supplemental.':undefined};
@@ -213,7 +217,7 @@ export class ReadingService{
   out.kind=r.kind;
   if(r.receipt){const reg=JSON.parse(r.registration),rc=JSON.parse(r.receipt);
    out.draw=r.kind==='manual'?{readingId:reg.readingId,kind:'manual',reportedText:reg.reportedText,drawnAt:reg.drawnAt,timePrecision:reg.timePrecision,spreads:reg.spreads.map(x=>({spread:x.spread,positions:x.positions.map(p=>({position:p.position,question:p.question,card:p.card,orientation:p.orientation==='R'?'Reversed':'Upright',...(p.cardAsReported?{cardAsReported:p.cardAsReported}:{})}))}))}
-    :r.kind==='standard'?core.drawView(reg,rc,this.overviews):sup.drawView(reg,rc,reg.parent?this.#parentArchive(reg):null);}
+    :r.kind==='standard'?core.drawView(reg,rc,this.overviews):reg.parentKind==='supplemental'?supclar.drawView(reg,rc,this.#parentArchive(reg)):sup.drawView(reg,rc,reg.parent?this.#parentArchive(reg):null);}
   if(r.completion)out.result=JSON.parse(r.completion);
   if(r.state==='archived'){const rid=r.kind==='standard'?id:JSON.parse(r.registration).readingId,revs=this.historyIndex.revisions(rid);if(revs.length){out.revisions=revs;out.latestRevision=this.historyIndex.revisions(rid,{text:true}).at(-1)}}
   if(r.error)out.error=r.error;
@@ -228,8 +232,8 @@ export class ReadingService{
    return ['### '+esc(s.spread)+(sc?` (clarifier ${sc.clarifier.toFixed(2)}, combined ${sc.combined.toFixed(2)})`:''),
     r.kind==='clarifier'?'| Position | Original | Clarifier | Meaning |\n|---|---|---|---|':'| Position | Card | Meaning |\n|---|---|---|',
     ...s.positions.map(p=>'| '+[esc(p.questionOverview??p.question),...(r.kind==='clarifier'?[card(p.originalCard,p.originalOrientation)]:[]),card(p.card,p.orientation),esc(p.shortMeaning)].join(' | ')+' |'),
-    ...s.positions.map(p=>'**'+p.position+'. '+esc(p.question)+'** — '+card(p.card,p.orientation)+'\n\n'+p.interpretation+'\n\nAlternative: '+p.alternatives),s.summary].join('\n\n')});
-  return {id,readingId:a.id,kind:r.kind,markdown:[...md,'### Overall interpretation',a.summary].join('\n\n')};
+    ...s.positions.map(p=>'**'+p.position+'. '+esc(p.question)+'** — '+(p.originalCard?card(p.originalCard,p.originalOrientation)+' → ':'')+card(p.card,p.orientation)+(p.label?` (${p.labelScore>0?'+':''}${p.labelScore} ${p.label})`:'')+'\n\n'+p.interpretation+'\n\nAlternative: '+p.alternatives+(p.combinedInterpretation?'\n\nCombined: '+p.combinedInterpretation:'')),s.summary].join('\n\n')});
+  return {id,readingId:a.id,kind:r.kind,markdown:[...(c.heatmap?['### Two-week heatmap',c.heatmap.markdown]:[]),...md,'### Overall interpretation',a.summary].join('\n\n')};
  }
  status(){
   const open=this.db.prepare("SELECT id,state FROM v5_reading WHERE state NOT IN ('archived','failed') ORDER BY created_at").all();
@@ -284,14 +288,18 @@ export class ReadingService{
   let planned,readingId;
   if(kind==='supplemental'){
    core.require(Array.isArray(spreads)&&spreads.every(x=>typeof x==='string'),'List the supplemental spread ids to draw');
-   const cards=JSON.parse(this.repo.read(sup.CATALOG)).spreads.filter(d=>spreads.includes(d.spread)).reduce((n,d)=>n+d.cardCount,0);
-   readingId=sup.readingName(kind,{spreads,id,date,cards});
-   planned=sup.planSupplemental({catalogRaw:this.repo.read(sup.CATALOG),spreadIds:spreads,readingId});
+   const catalogRaw=this.repo.read(sup.CATALOG),probe=cat.plan({catalogRaw,ids:spreads,readingId:'probe',date});
+   readingId=probe.bundle?`SUP-${probe.bundle.id}-${date.replaceAll('-','')}-${id.slice(3,15)}`:sup.readingName(kind,{spreads:probe.spreads.map(x=>x.spread),id,date,cards:probe.expectedCards});
+   planned=cat.plan({catalogRaw,ids:spreads,readingId,date});
+  }else if(this.#supParent(parentId)){
+   const sp=this.#supParent(parentId);planned=supclar.plan({repo:this.repo,registry:sp.registry,parentId,synthetic:this.synthetic,syntheticParent:sp.parent,syntheticPriors:sp.priors});
+   readingId=supclar.readingName({parentReadingId:planned.parent.id,id,date,cards:planned.expectedCards});
   }else{
    readingId=sup.readingName(kind,{id,date});
    planned=sup.planClarifier({repo:this.repo,registry:this.synthetic?{requests:{}}:JSON.parse(this.repo.read(REGISTRY)),parentId,legacyIndexRaw:this.repo.read(sup.LEGACY_INDEX),synthetic:this.synthetic,qaPrefix:x=>this.prefix(x,'standard')});
   }
-  const reg=sup.registration({id,readingId,mode:kind,request,registeredAt,planned,parentId});
+  const reg=planned.transportId?supclar.registration({id,readingId,request,registeredAt,planned,transport:sup.TRANSPORT,pins:{captureBlob:sup.PINS.capture,deckBlob:sup.PINS.deck}})
+   :{...sup.registration({id,readingId,mode:kind,request,registeredAt,planned,parentId}),...(planned.bundle?{bundle:planned.bundle}:{})};
   this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'registered',JSON.stringify(reg),kind);
   this.event(id,'registered');
   this.#reserve(id);this.#execute(id);
@@ -302,8 +310,14 @@ export class ReadingService{
  #plan(id,reg){
   this.repo.sync();
   if(reg.mode==='supplemental'){
-   const catalogRaw=this.repo.read(sup.CATALOG),p=sup.planSupplemental({catalogRaw,spreadIds:reg.spreads.map(s=>s.spread),readingId:reg.readingId});
+   const catalogRaw=this.repo.read(sup.CATALOG),p=cat.plan({catalogRaw,ids:reg.bundle?[reg.bundle.id]:reg.spreads.map(s=>s.spread),readingId:reg.readingId,date:reg.registeredAt.slice(0,10)});
    if(p.catalogBlob!==reg.catalogBlob||!isDeepStrictEqual(p.spreads,reg.spreads))throw fail(409,'The supplemental definitions changed after registration; no cards were drawn');
+   return p.plan;
+  }
+  if(reg.parentKind==='supplemental'){
+   const sp=this.#supParent(reg.parentReadingId,id);
+   const p=supclar.plan({repo:this.repo,registry:sp.registry,parentId:reg.parentReadingId,synthetic:this.synthetic,syntheticParent:sp.parent,syntheticPriors:sp.priors});
+   if(p.parentPath!==reg.parentPath||core.blob(p.parentRaw)!==reg.parentBlob||!isDeepStrictEqual(p.spreads,reg.spreads))throw fail(409,'The parent reading changed after registration; no cards were drawn');
    return p.plan;
   }
   const registry=this.synthetic?{requests:{}}:JSON.parse(this.repo.read(REGISTRY));
@@ -312,18 +326,31 @@ export class ReadingService{
   if(p.parentPath!==reg.parentPath||core.blob(p.parentRaw)!==reg.parentBlob||!isDeepStrictEqual(p.spreads,reg.spreads))throw fail(409,'The parent reading changed after registration; no cards were drawn');
   return p.plan;
  }
+ // Supplemental parent lookup (registry in primary mode; this service's own QA records in synthetic mode).
+ // `self` excludes the clarifier being planned from the prior-clarifier list.
+ #supParent(parentId,self){
+  if(typeof parentId!=='string')return null;
+  if(!this.synthetic){
+   const registry=JSON.parse(this.repo.read(REGISTRY));if(!supclar.supplementalParentEntry(registry,parentId))return null;
+   if(self)for(const [k,v] of Object.entries(registry.requests))if(v.id===self)delete registry.requests[k];
+   return {registry};
+  }
+  const rows=this.db.prepare("SELECT id,registration,archive_path FROM v5_reading WHERE kind='supplemental' AND state='archived'").all().filter(r=>r.id===parentId||JSON.parse(r.registration).readingId===parentId);
+  if(rows.length!==1)return null;
+  const tid=rows[0].id,priors=this.db.prepare("SELECT id,receipt FROM v5_reading WHERE kind='clarifier' AND receipt IS NOT NULL").all()
+   .filter(r=>r.id!==self&&JSON.parse(r.receipt).trace.parent===tid).map(r=>JSON.parse(r.receipt).trace);
+  return {registry:{requests:{}},parent:{path:rows[0].archive_path,raw:this.repo.read(rows[0].archive_path)},priors};
+ }
  #parentArchive(reg){const raw=this.repo.read(reg.parentPath);core.require(raw&&core.blob(raw)===reg.parentBlob,'Parent archive changed');return JSON.parse(raw)}
- #approveSupplemental({spread,title,positions,proposalMessage,approvalMessage}){
+ #approveSupplemental({spread,title,positions,proposalMessage,approvalMessage,supersedes}){
   core.require(typeof spread==='string'&&/^[A-Za-z0-9_-]{2,60}$/.test(spread),'Spread id required (letters, digits, - or _)');
   core.require([proposalMessage,approvalMessage].every(x=>typeof x==='string'&&x.trim()),'The exact proposal shown to the user and the user\'s exact approval message are required');
   const approvedAt=core.pacificNow(this.now());
   const {commit,result}=this.repo.transact(repo=>{
-   const catalog=JSON.parse(repo.read(sup.CATALOG)),old=catalog.spreads.find(d=>d.spread===spread),q=sup.orderedQuestions(positions);
-   const proposal={...(old?structuredClone(old):{}),spread,cardCount:q.length,positions:q,...(title?{title}:{}),
-    source:old?.source??{path:sup.CATALOG,kind:'explicit_user_approved_new_definition',date:approvedAt.slice(0,10),request:proposalMessage.slice(0,500)}};
-   delete proposal.questionApproval;delete proposal.questionApprovalEvidence;
-   const next=sup.applyApprovedDefinition(catalog,{proposal,approval:{kind:'explicit_user_question_approval',spread,positions:q,proposalMessage,approvalMessage,approvedAt}});
-   return {files:{[sup.CATALOG]:pretty(next)},message:'Record explicit user approval of exact questions for '+spread,result:{spread,cardCount:q.length,approvedAt}};
+   const catalog=JSON.parse(repo.read(sup.CATALOG)),q=sup.orderedQuestions(positions),recovered=catalog.spreads.find(d=>d.spread===spread)?.recovered;
+   if(supersedes!==undefined)core.require(typeof supersedes==='string'&&supersedes!==spread,'supersedes must name the earlier version');
+   let next;try{next=cat.approve(catalog,{spread,title,positions:q,proposalMessage,approvalMessage,approvedAt,supersedes,catalogPath:sup.CATALOG})}catch(err){throw fail(400,err.message)}
+   return {files:{[sup.CATALOG]:pretty(next)},message:(recovered?'Record user confirmation of archived questions for ':supersedes?'Record new version '+spread+' (supersedes '+supersedes+') with explicit user approval: ':'Record explicit user approval of exact questions for ')+spread,result:{spread,cardCount:q.length,approvedAt,...(supersedes?{supersedes}:{})}};
   });
   return {...result,state:'approved',catalogCommit:commit,note:'Approved exactly as shown. It can now be drawn with draw_supplemental.'};
  }
@@ -417,7 +444,10 @@ export class ReadingService{
  }
  #supplementarySubmission(id,reg,receipt,body){
   core.require(body&&typeof body.summary==='string'&&Array.isArray(body.spreads),'Interpretation body required');
-  const interpretations={summary:body.summary,spreads:body.spreads.map(x=>({spread:x?.spread,summary:x?.summary,lines:x?.lines}))};
+  const labelled=!!reg.bundle?.scoring,interpretations={summary:body.summary,spreads:body.spreads.map(x=>({spread:x?.spread,summary:x?.summary,lines:x?.lines,...(labelled?{labels:x?.labels}:{})}))};
+  if(labelled)interpretations.spreads.forEach((x,i)=>{const n=reg.spreads[i]?.positions.length;
+   if(!(Array.isArray(x.labels)&&x.labels.length===n&&x.labels.every(v=>Number.isInteger(v)&&v>=-2&&v<=2)))throw fail(400,`Interpretation rejected: ${x.spread??'spread '+(i+1)} needs labels: one whole number from -2 to 2 per position (${Object.entries(reg.bundle.scoring.scale).map(([k,v])=>k+' '+v).join(', ')})`)});
+  if(reg.parentKind!=='supplemental')interpretations.spreads.forEach((x,i)=>{if(Array.isArray(x.lines)&&x.lines.some(l=>Array.isArray(l)&&l.length!==3))throw fail(400,'Interpretation rejected: spread '+(i+1)+' lines must be [shortMeaning, interpretation, alternatives]')});
   let assembled;try{assembled=this.#assemble(id,reg,receipt,interpretations)}catch(err){throw fail(400,'Interpretation rejected: '+err.message)}
   requireQuality(assembled.archive.spreads.flatMap(s=>s.positions));
   return interpretations;
@@ -430,7 +460,11 @@ export class ReadingService{
  #assemble(id,reg,receipt,interpretations){
   const r=this.row(id),parentRaw=reg.parent?this.repo.read(reg.parentPath):null;
   if(reg.parent)core.require(parentRaw&&core.blob(parentRaw)===reg.parentBlob,'Parent archive changed');
-  const a=assembleSupplementary({verified:{reg,receipt,proof:this.#proof(id,r,reg)},interpretations,parentFile:reg.parent?{content:parentRaw.toString('utf8'),sha:reg.parentBlob}:null});
+  if(reg.parentKind==='supplemental')return {archive:supclar.assemble({reg,receipt,proof:this.#proof(id,r,reg),interpretations,parent:JSON.parse(parentRaw)}),parentRaw};
+  const a=assembleSupplementary({verified:{reg,receipt,proof:this.#proof(id,r,reg)},interpretations:{...interpretations,spreads:interpretations.spreads.map(({labels,...x})=>x)},parentFile:reg.parent?{content:parentRaw.toString('utf8'),sha:reg.parentBlob}:null});
+  if(reg.bundle?.scoring){const scale=reg.bundle.scoring.scale;
+   a.spreads.forEach((s,i)=>s.positions.forEach((p,j)=>{const v=interpretations.spreads[i].labels[j];p.labelScore=v;p.label=scale[String(v)]}));
+   a.bundle={id:reg.bundle.id,version:reg.bundle.version,title:reg.bundle.title,scoring:reg.bundle.scoring};}
   // Verified by this service, not by the retired external GitHub job proof.
   a.verification.externalProtectedVerification=false;a.verification.serviceVerified=true;a.source='Service capture (pinned supplementary selection) and complete original interpretation';
   return {archive:a,parentRaw};
@@ -439,17 +473,20 @@ export class ReadingService{
   const r=this.row(id),reg=JSON.parse(r.registration),receipt=JSON.parse(r.receipt),{archive,parentRaw}=this.#assemble(id,reg,receipt,JSON.parse(r.submission));
   const bytes=pretty(archive),archiveBlob=core.blob(bytes),date=archive.timestamp.slice(0,10);
   const path=this.synthetic?this.prefix(id)+'archive.json':`readings/${date}/${archive.id}.json`;
-  const scorePath=this.synthetic?this.prefix(id)+'scores.json':`reports/supplementary/${archive.id}-scores-v1.json`;
+  const scorePath=this.synthetic?this.prefix(id)+(reg.bundle?.scoring?'heatmap.json':'scores.json'):reg.bundle?.scoring?`reports/supplementary/${archive.id}-heatmap-v2.json`:`reports/supplementary/${archive.id}-scores-v1.json`;
   let scores=null,scoreBytes=null;
-  if(reg.mode==='clarifier'){
+  if(reg.mode==='clarifier'&&reg.parentKind!=='supplemental'){
    const parent=JSON.parse(parentRaw),config=this.configRaw;
    scores=scoreClarifierDelta({parent,clarifier:archive,config:JSON.parse(config),parentBlob:reg.parentBlob,clarifierBlob:archiveBlob,configBlob:core.blob(config)});
    core.require(scores.counts.originalMatrixLookups===0&&scores.counts.clarifierMatrixLookups===89&&scores.counts.missing===0&&scores.adjusted.total.n===83&&scores.full.total.n===89,'Invalid stored score reuse');
    scoreBytes=pretty(scores);
   }
+  if(reg.bundle?.scoring){scores=cat.heatmap(archive);scores.archiveBlob=archiveBlob;scoreBytes=pretty(scores)}
+  const heat=reg.bundle?.scoring?scores:null;if(heat)scores=null;
   const view=sc=>sc&&{total:sc.total,equalSpread:sc.equalSpread,themeBalanced:sc.themeBalanced,spreads:sc.spreads,themes:sc.themes};
   const completion={id,readingId:archive.id,kind:reg.mode,state:'archived',archivePath:path,...(reg.parent?{parent:reg.parent}:{}),
    scores:scores?{note:'Clarifier scores: original (stored), clarifier and combined (equal weight per position). Not added to primary tracking.',adjusted:view(scores.adjusted),full:view(scores.full),spreads:Object.fromEntries(Object.entries(scores.adjusted.spreads).map(([k,v])=>[k,v]))}:null,
+   ...(heat?{heatmap:{days:heat.days,weeks:heat.weeks,totals:heat.totals,averages:heat.averages,reportPath:scorePath,markdown:cat.heatmapMarkdown(heat)}}:{}),
    tracking:null,note:reg.mode==='supplemental'?'Supplemental readings are archived but not scored or added to primary tracking.':'Clarifiers are excluded from primary tracking.'};
   try{
    const {commit}=this.repo.transact(repo=>{
@@ -458,7 +495,7 @@ export class ReadingService{
     if(!this.synthetic){
      const registry=JSON.parse(repo.read(REGISTRY)),entry=registry.requests[reg.authorizationKey];
      if(!entry||entry.id!==id)throw fail(500,'Registry entry missing for '+id);
-     Object.assign(entry,{state:'completed',presentation:'service_returned',archiveBlob,archivePath:path,...(scoreBytes?{scoreBlob:core.blob(scoreBytes)}:{}),serviceVerification:archive.verification});
+     Object.assign(entry,{state:'completed',presentation:'service_returned',archiveBlob,archivePath:path,...(scoreBytes?{[heat?'reportBlob':'scoreBlob']:core.blob(scoreBytes)}:{}),serviceVerification:archive.verification});
      files[REGISTRY]=pretty(registry);
     }
     return {files,message:'Archive service '+reg.mode+' reading '+archive.id+(this.synthetic?' (synthetic QA)':'')};
