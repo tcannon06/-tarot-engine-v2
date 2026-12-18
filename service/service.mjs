@@ -20,6 +20,7 @@ import * as sup from './supplementary.mjs';
 import * as cat from './catalog.mjs';
 import * as supclar from './supclar.mjs';
 import * as csc from './csc.mjs';
+import {communicationHistory} from './communication.mjs';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
 import {History} from './history.mjs';
@@ -243,7 +244,8 @@ export class ReadingService{
    case 'reconciliation':return h.reconcile();
    case 'manual_comparison':{core.require(typeof q.id==='string','id required');return h.manualComparison(q)}
    case 'csc':return this.#cscQuery(q);
-   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc');
+   case 'communication':{this.#freshHistory();try{return communicationHistory(this.repo,q)}catch(e){throw fail(e.status??400,e.message)}}
+   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc, communication');
   }
  }
  reading(id){

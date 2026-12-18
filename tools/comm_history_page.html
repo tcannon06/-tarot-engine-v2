@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Communication timing history</title>
+<meta name="claude:search" content="A grid of every communication-timing tarot reading: target calendar dates run down the left, each drawing runs across the top as a column, and each cell shows the card, orientation and the score or label originally recorded. Tabs switch between receptiveness and initiation or show both side by side; the grid scrolls sideways. Below it is the migration audit listing every reading and its source files.">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#fff,#1d1f22);--ink:light-dark(#111,#eceef0);--mut:light-dark(#5b6068,#9aa0a8);--line:light-dark(#d3d5d9,#2c2f34);--acc:#ff4f00;
+--n2:light-dark(#b42318,#e5533f);--n1:light-dark(#f6b4a8,#7a2e24);--z:light-dark(#e4e5e8,#34373c);--p1:light-dark(#9ec5f0,#244a73);--p2:light-dark(#1f5fbf,#4d8de0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{padding:28px 20px 8px;max-width:1240px;margin:auto}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;font-weight:500;margin:0 0 8px}
+.lede{color:var(--mut);max-width:70ch;margin:0}
+.figs{display:flex;flex-wrap:wrap;gap:10px 28px;margin:18px 0 6px}
+.figs div{font-size:13px;color:var(--mut)}.figs b{display:block;font-size:26px;font-weight:500;color:var(--ink)}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0 0}
+nav a{padding:10px 16px;min-height:44px;border-radius:22px;border:1px solid var(--line);color:var(--ink);text-decoration:none;background:var(--card)}
+nav a[aria-current]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:13px;color:var(--mut);margin:12px 0 0}
+.key i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+</style>
+<header>
+<h1>Communication timing, every draw</h1>
+<p class="lede">Target dates run down; each drawing is a column, ordered by when it was drawn. Scores and labels are exactly as originally recorded. Labels are never turned into numbers, and missing values stay empty.</p>
+<div class="figs" id="figs"></div>
+<nav id="tabs"><a href="#receptiveness">Receptiveness</a><a href="#initiation">Initiation</a><a href="#both">Side by side</a></nav>
+<div class="key"><span><i style="background:var(--n2)"></i>−2</span><span><i style="background:var(--n1)"></i>−1</span><span><i style="background:var(--z)"></i>0</span><span><i style="background:var(--p1)"></i>+1</span><span><i style="background:var(--p2)"></i>+2</span><span><i style="border:1.5px dashed var(--mut)"></i>label only</span><span><i style="border:1px solid var(--line)"></i>no score recorded</span></div>
+</header>
+<style>
+.wrap{max-width:none;padding:12px 0 8px}
+.grid{overflow:auto;max-height:78vh;border-top:1px solid var(--line);border-bottom:1px solid var(--line);scroll-snap-type:x proximity;background:var(--card)}
+table{border-collapse:separate;border-spacing:0;font-size:13px}
+th,td{padding:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+thead th{position:sticky;top:0;z-index:2;background:var(--card);font-weight:500;text-align:left;vertical-align:bottom;padding:8px 8px 6px;min-width:118px;scroll-snap-align:start}
+thead th small{display:block;color:var(--mut);font-weight:400;font-size:12px;line-height:1.3}
+thead th.s{color:var(--acc)}
+th.d,td.d{position:sticky;left:0;z-index:1;background:var(--card);padding:6px 10px;white-space:nowrap;font-weight:500;min-width:92px}
+thead th.d{z-index:3}
+td.c{width:118px;height:54px;vertical-align:top}
+.cell{display:block;width:100%;height:100%;padding:5px 7px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;line-height:1.25}
+.cell b{display:block;font-weight:500;font-size:12.5px}.cell span{font-size:12px;opacity:.85}
+.cell:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.v-2{background:var(--n2);color:#fff}.v-1{background:var(--n1)}.v0{background:var(--z)}.v1{background:var(--p1)}.v2{background:var(--p2);color:#fff}
+.lab{outline:1.5px dashed var(--mut);outline-offset:-4px}
+td.mean{font-size:12px;color:var(--mut);padding:6px 8px;white-space:nowrap}
+.hint{max-width:1240px;margin:6px auto 0;padding:0 20px;font-size:13px;color:var(--mut)}
+#detail{max-width:1240px;margin:10px auto;padding:14px 20px;background:var(--card);border-left:3px solid var(--acc);display:none}
+#detail h3{margin:0 0 4px;font-weight:500;font-size:18px}#detail p{margin:4px 0;max-width:80ch}
+</style>
+<div class="wrap"><div class="grid" id="grid"></div></div>
+<p class="hint">Scroll sideways for later draws. Select a cell for its interpretation and source.</p>
+<section id="detail" aria-live="polite"></section>
+<style>
+.audit{max-width:1240px;margin:30px auto 60px;padding:0 20px}
+.audit h2{font-weight:500;font-size:24px;margin:0 0 6px}
+.audit .scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line)}
+.audit table{width:100%;font-size:13px}.audit td,.audit th{padding:7px 9px;text-align:left;vertical-align:top;border-right:0}
+.audit code{font-size:12px;overflow-wrap:anywhere}
+.audit p{color:var(--mut);max-width:80ch}
+</style>
+<section class="audit"><h2>Migration audit</h2><p id="recon"></p><div class="scroll"><table id="audit"></table></div><p id="extra"></p></section>
+<script>
+{
+const D=/*DATA*/null;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const short=c=>{const m=/^(Ace|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Page|Knight|Queen|King) of (\w+)$/.exec(c);if(!m)return c;
+ const n={Ace:'A',Two:'2',Three:'3',Four:'4',Five:'5',Six:'6',Seven:'7',Eight:'8',Nine:'9',Ten:'10',Page:'Pg',Knight:'Kn',Queen:'Q',King:'K'}[m[1]];return n+' '+m[2]};
+const when=s=>{const m=/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(String(s));if(!m)return [String(s),''];
+ const mo=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2]-1];
+ const t=m[4]?((+m[4])%12||12)+':'+m[5]+(+m[4]<12?' am':' pm'):'time unknown';return [mo+' '+(+m[3]),t]};
+const day=d=>{const [y,m,dd]=d.split('-').map(Number),w=new Date(Date.UTC(y,m-1,dd)).getUTCDay();return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][w]+' '+when(d)[0]};
+const r=D.reconciliation,ser=D.series;
+document.getElementById('figs').innerHTML=[[r.imported,'readings recovered'],[r.positions,'positions'],[ser.receptiveness.draws.length+' / '+ser.initiation.draws.length,'receptiveness / initiation draws'],[D.missing.scoreAndLabelNull,'positions with no score or label'],[when(D.coverage.firstDraw)[0]+' – '+when(D.coverage.lastDraw)[0],'drawn']].map(([a,b])=>`<div><b>${esc(a)}</b>${esc(b)}</div>`).join('');
+const cell=(x,s,draw)=>{if(!x)return '<td class="c"></td>';const [card,o,sc,lab,it]=x;
+ const cls=Number.isInteger(sc)?'v'+sc:lab?'lab':'';
+ return `<td class="c ${cls}"><button class="cell" data-s="${s}" data-k="${esc(draw.readingKey)}" data-i="${esc(JSON.stringify(x))}"><b>${esc(short(card))}${o==='R'?' ℞':''}</b><span>${Number.isInteger(sc)?(sc>0?'+':'')+sc:esc(lab??'—')}</span></button></td>`};
+function render(view){
+ const list=view==='both'?['receptiveness','initiation']:[view];
+ const dates=[...new Set(list.flatMap(s=>ser[s].rows.map(x=>x.targetDate)))].sort();
+ const cols=list.flatMap(s=>ser[s].draws.map((d,i)=>({s,d,i})));
+ if(view==='both')cols.sort((a,b)=>String(a.d.drawnAt)<String(b.d.drawnAt)?-1:String(a.d.drawnAt)>String(b.d.drawnAt)?1:a.s<b.s?-1:1);
+ const idx=Object.fromEntries(list.map(s=>[s,new Map(ser[s].rows.map(x=>[x.targetDate,x]))]));
+ const head='<tr><th class="d">Target date</th>'+cols.map(c=>{const [d,t]=when(c.d.drawnAt);return `<th${view==='both'?' class="s"':''} title="${esc(c.d.readingId)}">${esc(d)}<small>${esc(t)}${view==='both'?' · '+(c.s==='receptiveness'?'receptiveness':'initiation'):''}</small><small>${esc(c.d.readingId.slice(0,22))}</small></th>`}).join('')+(view!=='both'?'<th>Mean of scored</th>':'')+'</tr>';
+ const body=dates.map(dt=>'<tr><td class="d">'+esc(day(dt))+'</td>'+cols.map(c=>cell(idx[c.s].get(dt)?.cells[c.i],c.s,c.d)).join('')+(view!=='both'?`<td class="mean">${idx[view].get(dt)?.mean??''}${idx[view].get(dt)?' <small>('+idx[view].get(dt).scored+')</small>':''}</td>`:'')+'</tr>').join('');
+ document.getElementById('grid').innerHTML=`<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+ document.querySelectorAll('#tabs a').forEach(a=>a.toggleAttribute('aria-current',a.hash==='#'+view));
+ document.getElementById('detail').style.display='none';
+}
+const route=()=>{const v=location.hash.slice(1);render(['receptiveness','initiation','both'].includes(v)?v:'receptiveness')};
+addEventListener('hashchange',route);route();
+document.getElementById('grid').addEventListener('click',e=>{const b=e.target.closest('.cell');if(!b)return;
+ const [card,o,sc,lab,it]=JSON.parse(b.dataset.i),s=b.dataset.s,d=ser[s].draws.find(x=>x.readingKey===b.dataset.k),a=D.audit.find(x=>x.id===d.readingId);
+ const el=document.getElementById('detail');el.style.display='block';
+ el.innerHTML=`<h3>${esc(card)} ${o==='R'?'reversed':o==='U'?'upright':''}</h3><p>${esc(s)} · drawn ${esc(String(d.drawnAt))} (${esc(d.drawnAtPrecision)}) · ${Number.isInteger(sc)?'score '+(sc>0?'+':'')+sc:'no numeric score'}${lab?' · label “'+esc(lab)+'”':''} · method ${esc(d.scoringMethods.join(', '))}</p><p>${esc(it||'No interpretation recorded.')}</p><p><small>Reading ${esc(d.readingId)} · source ${esc(a?.sources[0]??'')}</small></p>`});
+document.getElementById('recon').textContent=`${r.filesScanned} archive files scanned. ${r.discovered} readings discovered, ${r.imported} imported, ${r.duplicates} duplicates merged, ${r.incompleteReadings} readings with at least one position lacking both score and label. ${D.missing.scoreNull} positions have no numeric score (${D.missing.scoreAndLabelNull} have neither score nor label). ${D.missing.approximateDrawTimes} readings have approximate draw times.`;
+document.getElementById('audit').innerHTML='<thead><tr><th>Reading</th><th>Drawn</th><th>Receptiveness</th><th>Initiation</th><th>Scored</th><th>Labelled</th><th>Sources</th></tr></thead><tbody>'+D.audit.map(a=>`<tr><td><code>${esc(a.id)}</code></td><td>${esc(a.drawn)}<br><small>${esc(a.precision)}</small></td><td>${a.rec}</td><td>${a.ini}</td><td>${a.scored}</td><td>${a.labelled}</td><td>${a.sources.map(s=>'<code>'+esc(s)+'</code>').join('<br>')}</td></tr>`).join('')+'</tbody>';
+document.getElementById('extra').textContent=`Not imported: ${D.executionOnly.map(x=>x.id+' ('+x.status+')').join('; ')||'none'}. ${D.excludedCount} other archive files mention communication but contain no date-targeted receptiveness or initiation positions (listed in audit.json).`;
+addEventListener('claude:export',e=>e.detail.setRows('#audit',D.audit.map(a=>({Reading:a.id,Drawn:a.drawn,Receptiveness:a.rec,Initiation:a.ini,Scored:a.scored,Labelled:a.labelled,Sources:a.sources.join('; ')}))));
+}
+</script>
+</body></html>
