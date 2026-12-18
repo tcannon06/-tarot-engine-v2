@@ -21,7 +21,7 @@ export function createApp(service,{token,publicUrl,mcpSecret}){
   const send=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
   const url=new URL(req.url,'http://local'),path=url.pathname;
   try{
-   if(req.method==='GET'&&path==='/health')return send(200,{status:'ok'});
+   if(req.method==='GET'&&path==='/health')return send(200,{status:'ok',version:(process.env.RENDER_GIT_COMMIT??'').slice(0,7)||null,tools:mcp?mcp.toolNames:null});
    if(req.method==='GET'&&path==='/openapi.json'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(openapi)}
    if(mcp&&mcp.matches(path)){
     const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>MAX_BODY)return send(413,{error:'payload too large'});chunks.push(c)}

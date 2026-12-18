@@ -113,7 +113,7 @@ export function mcpHandler(service,secret){
   let s=path.slice(5);try{s=decodeURIComponent(s)}catch{return false}
   return timingSafeEqual(digest(s),want);
  };
- return {matches,async serve(req,res,body){
+ return {matches,toolNames:TOOLS.map(t=>t.name),async serve(req,res,body){
   const send=(code,obj)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(obj===undefined?'':JSON.stringify(obj))};
   if(req.method==='GET'||req.method==='DELETE')return send(405,{error:'Streaming sessions not supported; POST JSON-RPC'});
   if(req.method!=='POST')return send(405,{error:'POST required'});
