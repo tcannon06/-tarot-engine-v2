@@ -264,7 +264,7 @@ export class ReadingService{
  #draw(request,clientRequestId){
   core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
   core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w.:-]{1,100}$/.test(clientRequestId)),'Invalid clientRequestId');
-  const gate=this.#openGate(clientRequestId);if(gate)return gate;
+  const gate=this.#openGate(clientRequestId,'standard');if(gate)return gate;
   const id='D2-'+randomUUID().replaceAll('-',''),registeredAt=core.pacificNow(this.now());
   const reg=core.registration({id,config:this.config,configRaw:this.configRaw,request,registeredAt,serviceBlobs:this.serviceBlobs});
   e.intent(this.db,id,this.configHash);
@@ -275,10 +275,12 @@ export class ReadingService{
   return this.reading(id);
  }
  // Idempotent replay of a client request id, and the one-open-reading rule across all kinds.
- #openGate(clientRequestId){
+ // One open reading per lane: Standard 11 never waits on an unfinished supplemental/clarifier,
+ // and vice versa. Manual readings are never randomized and never block.
+ #openGate(clientRequestId,lane){
   core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w.:-]{1,100}$/.test(clientRequestId)),'Invalid clientRequestId');
   if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r){this.#recover(r.id);return {...this.reading(r.id),existing:true}}}
-  const open=this.db.prepare("SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') AND kind!='manual' ORDER BY created_at LIMIT 1").get();
+  const open=this.db.prepare(`SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') AND ${lane==='standard'?"kind='standard'":"kind IN ('supplemental','clarifier')"} ORDER BY created_at LIMIT 1`).get();
   if(!open)return null;
   this.#recover(open.id);const v=this.reading(open.id);
   if(v.state==='interrupted')throw fail(409,'A previous draw '+open.id+' was interrupted with unknown outcome. It must be reviewed before another draw; it will never be redrawn.');
@@ -287,7 +289,7 @@ export class ReadingService{
  }
  #drawSupplementary(kind,request,clientRequestId,{spreads,parentId}){
   core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
-  const gate=this.#openGate(clientRequestId);if(gate)return gate;
+  const gate=this.#openGate(clientRequestId,'extra');if(gate)return gate;
   this.repo.sync();
   const id='D2-'+randomUUID().replaceAll('-',''),registeredAt=core.pacificNow(this.now()),date=registeredAt.slice(0,10);
   let planned,readingId;

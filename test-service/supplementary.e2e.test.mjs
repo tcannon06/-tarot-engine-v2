@@ -31,14 +31,14 @@ test('supplemental flow: approval gate, draw, open-reading rule, archive',{skip:
   assert.deepEqual(d.draw.spreads.map(x=>x.positions.length),[8,3]);
   const again=await s.drawSupplemental({request:'again',spreads:['CR08-20261217']});
   assert.equal(again.id,d.id);assert.equal(again.existing,true);
-  const std=await s.draw({request:'standard while supplemental open'});assert.equal(std.id,d.id,'open supplemental blocks other draws');
+  const std=await s.draw({request:'standard while supplemental open'});assert.notEqual(std.id,d.id,'Standard 11 is not blocked by an open supplemental');assert.equal(std.kind,'standard');
   await assert.rejects(s.complete(d.id,{summary:'x',spreads:[]}),/Interpretation rejected/);
   const c=await s.complete(d.id,lines(d.draw));
   assert.equal(c.state,'archived');assert.equal(c.scores,null);
   assert.ok(git(bare,'ls-tree','-r','--name-only','service-qa','qa/service-v5/'+d.id).includes('archive.json'));
   assert.deepEqual(await s.complete(d.id,lines(d.draw)),c,'idempotent');
   assert.match(s.presentation(d.id).markdown,/CR08-20261217/);
-  assert.equal(markers(data),1);
+  assert.equal(markers(data),2);   // the supplemental and the Standard 11 drawn while it was open
   assert.equal(git(bare,'rev-parse','main'),git(ROOT,'rev-parse','HEAD'),'synthetic never touches main');
  }finally{rmSync(dir,{recursive:true,force:true})}
 });

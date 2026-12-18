@@ -53,6 +53,10 @@ test('COMM28: one 28-card request, four independent decks, labels, daily/weekly 
   assert.deepEqual(d.draw.spreads.map(x=>x.spread),['Receptiveness-W1-template-v1','Receptiveness-W2-template-v1','Initiation-W1-template-v1','Initiation-W2-template-v1']);
   for(const sp of d.draw.spreads)assert.equal(new Set(sp.positions.map(p=>p.card)).size,7);
   assert.equal(d.draw.spreads[3].positions[6].question.slice(0,10),'2027-01-02');
+  const st=await s.draw({request:'daily standard while COMM28 is open'});
+  assert.equal(st.kind,'standard');assert.notEqual(st.id,d.id);assert.ok(!st.existing,'Standard 11 is not blocked by an open supplemental');
+  const again=await s.drawSupplemental({request:'another',spreads:['HHC10']});assert.equal(again.id,d.id);assert.equal(again.existing,true);
+  assert.equal((await s.draw({request:'second standard'})).id,st.id,'still one open Standard 11');
   await assert.rejects(s.complete(d.id,lines(d.draw)),/labels/);
   const c=await s.complete(d.id,withLabels(d.draw,lines(d.draw)));
   assert.equal(c.state,'archived');assert.equal(c.heatmap.days.length,14);assert.equal(c.heatmap.weeks.length,2);
