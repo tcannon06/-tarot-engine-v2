@@ -9,6 +9,8 @@ import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {planSupplemental,planClarifier,LEGACY_INDEX,CATALOG} from '../service/supplementary.mjs';
+import * as cat from '../service/catalog.mjs';
+import * as supclar from '../service/supclar.mjs';
 import {assembleSupplementary} from '../service/supplementary-assemble.mjs';
 import {scoreClarifierDelta} from '../service/clarifier-score.mjs';
 import {blob} from '../service/core.mjs';
@@ -24,13 +26,15 @@ test('historical supplemental and clarifier readings replay',{skip:!root&&'priva
    // Catalog as registered (its blob is pinned in the registration).
    const catalogRaw=Buffer.from(execFileSync('git',['-C',root,'log','--format=%H','-n','400','--',CATALOG]).toString().split('\n').filter(Boolean).map(c=>execFileSync('git',['-C',root,'show',c+':'+CATALOG])).find(b=>blob(b)===reg.catalogBlob)??Buffer.alloc(0));
    if(catalogRaw.length){
-    const p=planSupplemental({catalogRaw,spreadIds:reg.spreads.map(s=>s.spread),readingId:reg.readingId,approvalCheck:false});  // historical registrations predate the approval gate
+    const p=reg.bundle?cat.plan({catalogRaw,ids:[reg.bundle.id],readingId:reg.readingId,date:reg.registeredAt.slice(0,10)})
+     :planSupplemental({catalogRaw,spreadIds:reg.spreads.map(s=>s.spread),readingId:reg.readingId,approvalCheck:false});  // historical registrations predate the approval gate
     assert.deepEqual(p.spreads,reg.spreads,id+' registered spreads');
     p.plan.forEach((s,i)=>{assert.equal(t.results[i].deckSession,s.deckSession);assert.equal(t.results[i].remainingBefore,s.remaining.length);assert.ok(t.results[i].cards.every(c=>s.remaining.includes(c[1])))});
    }
   }else{
    const earlier=Object.fromEntries(Object.entries(registry.requests).filter(([,v])=>v.id!==id&&!(v.parent===reg.parent&&JSON.parse(repo.read(`draw-v2/supplementary-captures/${v.id}/receipt.json`)??'{"trace":{"start":"9999"}}').trace.start>t.start)));
-   const p=planClarifier({repo,registry:{requests:earlier},parentId:reg.parent,legacyIndexRaw:repo.read(LEGACY_INDEX)});
+   const p=reg.parentKind==='supplemental'?supclar.plan({repo,registry:{requests:earlier},parentId:reg.parentReadingId})
+    :planClarifier({repo,registry:{requests:earlier},parentId:reg.parent,legacyIndexRaw:repo.read(LEGACY_INDEX)});
    assert.deepEqual(p.spreads,reg.spreads,id+' clarifier spreads');
    p.plan.forEach((s,i)=>{assert.equal(t.results[i].deckSession,s.deckSession);assert.equal(t.results[i].remainingBefore,s.remaining.length,id+' remaining '+s.spread);assert.ok(t.results[i].cards.every(c=>s.remaining.includes(c[1])),id+' card outside remaining deck')});
    clar++;
@@ -39,10 +43,17 @@ test('historical supplemental and clarifier readings replay',{skip:!root&&'priva
   const entry=Object.values(registry.requests).find(v=>v.id===id);
   if(!entry?.archivePath||entry.proceduralExceptionPath)continue;  // hand-recorded exception archives are not assembler output
   const arch=JSON.parse(repo.read(entry.archivePath));
+  if(reg.parentKind==='supplemental'){
+   const sp={summary:arch.summary,spreads:arch.spreads.map(s=>({spread:s.spread,summary:s.summary,lines:s.positions.map(x=>[x.shortMeaning,x.interpretation,x.alternatives,x.combinedInterpretation])}))};
+   const proof=Object.fromEntries(Object.entries(arch.verification).filter(([k])=>!['serviceVerified','originalArchiveBlob'].includes(k)));
+   const rebuilt=supclar.assemble({reg,receipt,proof,interpretations:sp,parent:JSON.parse(repo.read(reg.parentPath))});
+   assert.ok(isDeepStrictEqual(rebuilt,arch),id+' supplemental clarifier archive');n++;continue;
+  }
   const interpretations={summary:arch.summary,spreads:arch.spreads.map(s=>({spread:s.spread,summary:s.summary,lines:s.positions.map(x=>[x.shortMeaning,x.interpretation,x.alternatives])}))};
   const proof=Object.fromEntries(Object.entries(arch.verification).filter(([k])=>!['externalProtectedVerification','originalArchiveBlob'].includes(k)));
   const parentFile=reg.parent?{content:repo.read(reg.parentPath).toString(),sha:reg.parentBlob}:null;
   const rebuilt=assembleSupplementary({verified:{reg,receipt,proof},interpretations,parentFile});
+  if(reg.bundle){rebuilt.spreads.forEach((s,i)=>s.positions.forEach((x,j)=>{const a=arch.spreads[i].positions[j];assert.ok(Number.isInteger(a.labelScore)&&a.label===reg.bundle.scoring.scale[String(a.labelScore)],id+' label');x.labelScore=a.labelScore;x.label=a.label}))}
   if(entry.transport==='service-supplementary-v5'){rebuilt.verification.externalProtectedVerification=false;rebuilt.verification.serviceVerified=true;rebuilt.source='Service capture (pinned supplementary selection) and complete original interpretation'}
   for(const k of ['schema','id','transportId','timestamp','drawType','registration','receipt','verification','spreads','summary'])assert.ok(isDeepStrictEqual(rebuilt[k],arch[k]),id+' '+k);
   if(reg.mode==='clarifier'&&entry.scoreBlob){
