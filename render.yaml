@@ -1,0 +1,27 @@
+# Render Blueprint for the tarot reading service. Secrets are entered in the Render dashboard, never here.
+services:
+  - type: web
+    name: tarot-reading-service
+    runtime: docker
+    plan: starter
+    region: oregon
+    branch: service-v5
+    healthCheckPath: /health
+    numInstances: 1
+    disk:
+      name: tarot-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: TAROT_DATA_DIR
+        value: /var/data
+      - key: TAROT_ARCHIVE_REMOTE
+        value: https://github.com/tcannon06/tarot-log.git
+      - key: TAROT_MODE
+        value: synthetic
+      - key: TAROT_API_TOKEN
+        generateValue: true
+      - key: TAROT_ARCHIVE_TOKEN
+        sync: false
+      - key: TAROT_PUBLIC_URL
+        sync: false

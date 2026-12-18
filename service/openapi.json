@@ -1,0 +1,115 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Tarot Standard 11 reading service",
+    "version": "5.0.0",
+    "description": "Draws, scores and archives Standard 11 tarot readings. The service performs the randomization (pinned Python runner), scoring (canonical matrix) and private archival. The assistant only requests a reading and submits interpretations."
+  },
+  "servers": [{"url": "https://YOUR-SERVICE.onrender.com"}],
+  "paths": {
+    "/v3/readings": {
+      "post": {
+        "operationId": "drawReading",
+        "summary": "Draw a Standard 11 reading (105 cards), or return the reading that is still open.",
+        "description": "Call once when the user explicitly asks for a Standard 11 reading. Never call again to get different cards. If a reading is still open, the same verified cards are returned with existing=true; interpret and complete that reading.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["request"],
+            "properties": {
+              "request": {"type": "string", "description": "The user's exact words requesting the reading."},
+              "clientRequestId": {"type": "string", "description": "Optional unique id for this request; repeating it returns the same reading."}
+            }
+          }}}
+        },
+        "responses": {"200": {"description": "Verified reading", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Reading"}}}}}
+      }
+    },
+    "/v3/readings/{id}/complete": {
+      "post": {
+        "operationId": "completeReading",
+        "summary": "Submit interpretations; returns verified scores and tracking.",
+        "description": "Send exactly 11 spreads in the drawn order. Each spread has one line per position, in position order, each line being [shortMeaning, interpretation, alternatives]. Questions, cards and orientations are filled in by the service. Safe to repeat with the same content.",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["summary", "spreads"],
+            "properties": {
+              "summary": {"type": "string", "description": "Overall interpretation of the whole reading."},
+              "spreads": {"type": "array", "minItems": 11, "maxItems": 11, "items": {
+                "type": "object",
+                "required": ["spread", "summary", "lines"],
+                "properties": {
+                  "spread": {"type": "string"},
+                  "summary": {"type": "string"},
+                  "lines": {"type": "array", "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "string"}}}
+                }
+              }}
+            }
+          }}}
+        },
+        "responses": {"200": {"description": "Scores, tracking and archive status", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
+    "/v3/readings/{id}": {
+      "get": {
+        "operationId": "getReading",
+        "summary": "Get a reading's state, cards and results (use to recover after an error).",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "Reading", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Reading"}}}}}
+      }
+    },
+    "/v3/readings/{id}/presentation": {
+      "get": {
+        "operationId": "getPresentation",
+        "summary": "Get the full formatted presentation (grids, interpretations, scores) of an archived reading.",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "Markdown presentation", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
+    "/v3/tracking": {
+      "get": {
+        "operationId": "getTracking",
+        "summary": "Cumulative, daily and today's intraday tracking scores.",
+        "parameters": [{"name": "days", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 60}}],
+        "responses": {"200": {"description": "Tracking", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
+    "/v3/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "Service status and any outstanding reading.",
+        "responses": {"200": {"description": "Status", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Reading": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "state": {"type": "string", "description": "registered, reserved, captured, completed, archive_pending, archived, interrupted or failed"},
+          "existing": {"type": "boolean"},
+          "note": {"type": "string"},
+          "draw": {"type": "object", "properties": {
+            "drawnAt": {"type": "string"},
+            "spreads": {"type": "array", "items": {"type": "object", "properties": {
+              "spread": {"type": "string"},
+              "positions": {"type": "array", "items": {"type": "object", "properties": {
+                "position": {"type": "integer"}, "question": {"type": "string"}, "questionOverview": {"type": "string"},
+                "card": {"type": "string"}, "orientation": {"type": "string"}
+              }}}
+            }}}
+          }},
+          "result": {"type": "object"}
+        }
+      }
+    },
+    "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}
+  },
+  "security": [{"bearer": []}]
+}
