@@ -90,25 +90,32 @@ export class ReadingService{
   if(out?.state==='archived'&&!this.synthetic&&out.kind!=='supplemental'&&out.kind!=='clarifier'&&!out.heatmap){try{const r=await this.#csc();out.convergence=this.cscEngine.session(id)}catch{}}
   return out}
  // Cross-spread convergence (archived analysis/csc-v1.1.mjs + reporting extension). Incremental and cached.
+ // Test hook: the primary rows CSC is computed from.
+ cscRowsForTest(){return [...this.#freshHistory().index().sessions.values()].filter(s=>s.scope==='matt_primary').flatMap(s=>s.rows)}
  async #csc(){
   const h=this.#freshHistory(),rows=[...h.index().sessions.values()].filter(s=>s.scope==='matt_primary').flatMap(s=>s.rows);
   this.cscEngine??=new csc.CSC();this.cscMethod??=await csc.loadMethod(this.repo.read(csc.CSC_PATH));
   return this.cscEngine.analyze(rows,this.cscMethod);
  }
  async #cscQuery(q){
-  const r=await this.#csc(),fp=r.datasetFingerprint,savedAt=core.pacificNow(this.now());
+  if(q.scope!==undefined&&q.scope!=='matt_primary')throw fail(400,'CSC covers primary (Matt-only) Standard 11 sessions; scope must be matt_primary');
+  for(const d of [q.from,q.to])if(d!==undefined)core.require(typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d),'from/to must be YYYY-MM-DD');
+  const r=await this.#csc(),fp=r.datasetFingerprint,savedAt=core.pacificNow(this.now()),range={from:q.from??null,to:q.to??null};
   if(q.significance==='permutation'){
    const seed=q.seed===undefined?20261218:Math.floor(Number(q.seed))>>>0,max=q.simulations===undefined?100000:Math.min(100000,Math.max(1000,Math.floor(Number(q.simulations))));
-   const hit=csc.cached(this.repo,{fp,kind:'permutation',seed});if(hit)return {...hit,reused:true};
-   const out=this.exclusive(()=>{const t=this.cscEngine.permutation({seed,maxSimulations:max});return {...t,saved:csc.persist(this.repo,t,{kind:'permutation',savedAt})}});
-   return out;
+   const hit=csc.cached(this.repo,{fp,kind:'permutation',seed,range});if(hit)return {...hit,reused:true};
+   return this.exclusive(()=>{const t=this.cscEngine.permutation({seed,maxSimulations:max,from:q.from,to:q.to});return {...t,reused:false,saved:csc.persist(this.repo,t,{kind:'permutation',savedAt})}});
   }
-  if(!csc.cached(this.repo,{fp,kind:'analytic'}))await this.exclusive(()=>csc.persist(this.repo,r,{kind:'analytic',savedAt}));
-  const view=q.view??'summary',base={datasetFingerprint:fp,sessions:r.sessions,methodology:r.methodology,matrixVersions:r.matrixVersions,incremental:r.incremental,cached:!!r.cached};
+  const agg=this.cscEngine.aggregate(range);
+  const base={datasetFingerprint:fp,scope:'matt_primary',range,sessionsInDataset:r.sessions,sessionsInRange:agg.sessionsInRange,methodology:r.methodology,matrixVersions:r.matrixVersions,
+   cached:r.cached,thisRequest:r.thisRequest,lastBuild:r.lastBuild,
+   significance:'pAssumingIndependence values are PRELIMINARY (independence assumed). Validated significance: significance=permutation (spread-block, dependence-preserving, with Bonferroni and BH across groups).'};
+  if(!csc.cached(this.repo,{fp,kind:'analytic',range}))await this.exclusive(()=>csc.persist(this.repo,{...base,...agg,datasetFingerprint:fp},{kind:'analytic',savedAt}));
+  const view=q.view??'summary';
   if(view==='session'){core.require(typeof q.id==='string','id required');const v=this.cscEngine.session(q.id);if(!v)throw fail(404,'No primary Standard 11 session '+q.id);return {...base,...v}}
-  if(view==='days')return {...base,days:Object.fromEntries(Object.entries(r.days).filter(([d])=>(!q.from||d>=q.from)&&(!q.to||d<=q.to)))};
-  if(view==='groups')return {...base,groups:r.groups};
-  return {...base,totals:r.totals,excludedSpreadVersions:r.excludedSpreadVersions};
+  if(view==='days')return {...base,days:agg.days};
+  if(view==='groups')return {...base,groups:agg.groups};
+  return {...base,totals:agg.totals,excludedSpreadVersions:r.excludedSpreadVersions};
  }
  drawSupplemental({request,spreads,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads}))}
  drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
