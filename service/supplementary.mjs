@@ -23,7 +23,7 @@ export {resolveSupplemental,questionApprovalStatus,applyApprovedDefinition,order
 export function readingName(kind,{spreads,id,date,cards}){
  const tag=id.slice(3,15),d=date.replaceAll('-','');
  if(kind==='clarifier')return `CL105-${d}-${tag}`;
- const base=spreads.length===1?spreads[0].replace(/-custom-v\d+$|-v\d+$/,''):String(cards);
+ const base=spreads.length===1?spreads[0].replace(/-custom-v\d+$|-v\d+$|-\d{8}$/,''):String(cards);
  return spreads.length===1?`SUP-${base}-${d}-${tag}`:`SUP${base}-${d}-${tag}`;
 }
 
