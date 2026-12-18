@@ -1,5 +1,6 @@
 # Tarot reading service (v5). Node 22 (built-in SQLite + HTTP) and Python 3 (pinned RNG runner, ledger).
-FROM node:22-bookworm-slim
+# Debian trixie: Python 3.13 (3.12+ required for ledger float parity with historical appends).
+FROM node:22-trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends python3 git ca-certificates tzdata \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

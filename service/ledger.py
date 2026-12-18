@@ -16,6 +16,7 @@ import copy
 import hashlib
 import json
 import pathlib
+import sys
 from collections import defaultdict
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -76,6 +77,8 @@ def service_proof(v, root):
 
 
 def compute(root, archive_path, raw, registry_key, proof=service_proof):
+    # Python 3.12 changed float sum() to compensated summation; historical appends used 3.12+.
+    assert sys.version_info >= (3, 12), 'Ledger requires Python 3.12+ for float parity with historical appends'
     root = P(root); a_archive = archive_path; a_archive_blob = blob(raw)
     v = json.loads(raw); assert v['historicalLedgerEligible'] is True and v['kind'] == 'primary-tracking'
     c = v['completed']['body']; t = c['capture']['trace']; id = v['id']; assert c['id'] == t['id'] == id and not t['failed'] and not c['testing']
