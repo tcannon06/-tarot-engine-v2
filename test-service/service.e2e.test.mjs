@@ -161,3 +161,31 @@ test('primary pipeline appends ledger and registry (relabelled synthetic draw)',
   const tr=s.tracking({days:3});assert.equal(tr.latestSession.n,83);
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test('MCP endpoint: secret path, tool flow, no redraw',{skip:!ROOT&&'private archive clone not configured',timeout:180000},async()=>{
+ const {dir,bare}=remote(),data=join(dir,'data'),secret='s3cr3t/+='+'x'.repeat(40);
+ const {child,base}=await boot({TAROT_DATA_DIR:data,TAROT_ARCHIVE_REMOTE:bare,TAROT_MODE:'synthetic',TAROT_MCP_SECRET:secret});
+ const url=base+'/mcp/'+encodeURIComponent(secret);
+ let n=0;const rpc=async(method,params,u=url)=>{const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:++n,method,params})});return {status:r.status,body:r.status===200?await r.json():null}};
+ try{
+  assert.equal((await rpc('initialize',{},base+'/mcp/wrong-secret-'+'y'.repeat(40))).status,404);
+  assert.equal((await fetch(base+'/mcp')).status,404);
+  const init=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'t',version:'1'}});
+  assert.equal(init.body.result.protocolVersion,'2025-06-18');assert.match(init.body.result.instructions,/Never draw/);
+  const note=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})});
+  assert.equal(note.status,202);
+  const tools=(await rpc('tools/list')).body.result.tools.map(t=>t.name);
+  assert.deepEqual(tools,['draw_reading','complete_reading','get_reading','get_presentation','get_tracking','get_status']);
+  const d=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'MCP synthetic reading'}})).body.result;
+  assert.equal(d.isError,false);const draw=d.structuredContent;assert.equal(draw.state,'captured');
+  const again=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'again'}})).body.result.structuredContent;
+  assert.equal(again.id,draw.id);assert.equal(again.existing,true);
+  const bad=(await rpc('tools/call',{name:'complete_reading',arguments:{id:draw.id,summary:'x',spreads:[]}})).body.result;
+  assert.equal(bad.isError,true);
+  const c=(await rpc('tools/call',{name:'complete_reading',arguments:{id:draw.id,...lines(draw.draw)}})).body.result;
+  assert.equal(c.isError,false,c.content[0].text);assert.equal(c.structuredContent.state,'archived');
+  const st=(await rpc('tools/call',{name:'get_status',arguments:{}})).body.result.structuredContent;
+  assert.equal(st.outstanding.length,0);
+  assert.equal(readdirSync(join(data,'receipts')).filter(f=>f.endsWith('.reserved')).length,1);
+ }finally{await stop(child);rmSync(dir,{recursive:true,force:true})}
+});

@@ -21,6 +21,8 @@ services:
         value: synthetic
       - key: TAROT_API_TOKEN
         generateValue: true
+      - key: TAROT_MCP_SECRET
+        generateValue: true
       - key: TAROT_ARCHIVE_TOKEN
         sync: false
       - key: TAROT_PUBLIC_URL

@@ -6,21 +6,28 @@ import {readFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ReadingService} from './service.mjs';
+import {mcpHandler} from './mcp.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const MAX_BODY=2*1024*1024;
 const digest=x=>createHash('sha256').update(x).digest();
 
-export function createApp(service,{token,publicUrl}){
+export function createApp(service,{token,publicUrl,mcpSecret}){
  if(!token||token.length<32)throw new Error('TAROT_API_TOKEN must be at least 32 characters');
  const authorized=req=>timingSafeEqual(digest(req.headers.authorization??''),digest('Bearer '+token));
  const openapi=readFileSync(join(HERE,'openapi.json'),'utf8').replace('https://YOUR-SERVICE.onrender.com',publicUrl||'https://YOUR-SERVICE.onrender.com');
+ const mcp=mcpHandler(service,mcpSecret);
  return createServer(async(req,res)=>{
   const send=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
   const url=new URL(req.url,'http://local'),path=url.pathname;
   try{
    if(req.method==='GET'&&path==='/health')return send(200,{status:'ok'});
    if(req.method==='GET'&&path==='/openapi.json'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(openapi)}
+   if(mcp&&mcp.matches(path)){
+    const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>MAX_BODY)return send(413,{error:'payload too large'});chunks.push(c)}
+    return await mcp.serve(req,res,Buffer.concat(chunks).toString('utf8'));
+   }
+   if(path.startsWith('/mcp'))return send(404,{error:'not found'});
    if(!authorized(req))return send(401,{error:'unauthorized'});
    let body=null;
    if(req.method==='POST'){
@@ -49,7 +56,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  for(const k of ['TAROT_API_TOKEN','TAROT_DATA_DIR','TAROT_ARCHIVE_REMOTE'])if(!env[k])throw new Error(k+' is required');
  const service=new ReadingService({dataDir:env.TAROT_DATA_DIR,remote:env.TAROT_ARCHIVE_REMOTE,branch:env.TAROT_ARCHIVE_BRANCH||undefined,
   token:env.TAROT_ARCHIVE_TOKEN||null,synthetic:env.TAROT_MODE==='synthetic'}).init();
- const server=createApp(service,{token:env.TAROT_API_TOKEN,publicUrl:env.TAROT_PUBLIC_URL});
+ const server=createApp(service,{token:env.TAROT_API_TOKEN,publicUrl:env.TAROT_PUBLIC_URL,mcpSecret:env.TAROT_MCP_SECRET});
  server.requestTimeout=120000;server.headersTimeout=15000;
  server.listen(Number(env.PORT||8787),env.TAROT_BIND||'0.0.0.0',()=>console.log(JSON.stringify({status:'listening',mode:env.TAROT_MODE||'primary'})));
  // Finish anything a crash or lost connection left half done (never draws again).
