@@ -19,6 +19,7 @@ import {ArchiveRepo} from './archive-git.mjs';
 import * as sup from './supplementary.mjs';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
+import {History} from './history.mjs';
 
 const HERE=dirname(fileURLToPath(import.meta.url));
 const REGISTRY='draw-v2/request-authorizations.json';
@@ -53,6 +54,7 @@ export class ReadingService{
   if(!this.configRaw||core.blob(this.configRaw)!==core.PINS.config)throw new Error('Pinned TRACK105 configuration missing or changed in archive');
   if(!this.overviewsRaw||core.blob(this.overviewsRaw)!==core.PINS.overviews)throw new Error('Pinned question overviews missing or changed in archive');
   this.config=JSON.parse(this.configRaw);this.overviews=JSON.parse(this.overviewsRaw);
+  this.historyIndex=new History(this.repo);this.lastSync=Date.now();
   const b=structuredClone(this.config);if(this.synthetic){b.dataset='synthetic-transport-replay';b.testing=true}
   this.configHash=e.register(this.db,b).configHash;
   this.serviceBlobs=Object.fromEntries(['service.mjs','core.mjs','draw.py','ledger.py','archive-git.mjs','interpretation.mjs','supplementary.mjs','supplementary-assemble.mjs','draw_supplementary.py','resolver.mjs','clarifier-score.mjs'].map(f=>[f,core.blob(readFileSync(join(HERE,f)))]));
@@ -84,7 +86,26 @@ export class ReadingService{
   return {state:r.state,candidates:r.candidates.map(s=>view(catalog.spreads.find(d=>d.spread===s))),note:r.state==='archive_lookup_required'?'No cataloged definition matches. Propose exact questions to the user and, only after the user explicitly approves them, call approve_supplemental.':undefined};
  }
  retryPending(){return this.exclusive(()=>this.#retryPending())}
+ // Read-only history. Refreshes the archive copy at most every 5 minutes; never writes.
+ #freshHistory(){if(Date.now()-this.lastSync>300000){try{this.repo.sync()}catch{}this.lastSync=Date.now()}return this.historyIndex}
+ history(q={}){
+  const h=this.#freshHistory(),m=q.mode;
+  switch(m){
+   case 'list':return h.list(q);
+   case 'reading':{core.require(typeof q.id==='string','id required');const r=h.archivedReading(q.id,{details:q.details!==false});if(!r)throw fail(404,'No archived reading with id '+q.id);return r}
+   case 'spread_history':return h.spreadHistory(q);
+   case 'spread_by_date':return h.spreadByDate(q);
+   case 'card_records':return h.cardRecords(q);
+   case 'monte_carlo':return h.monteCarlo(q);
+   case 'reconciliation':return h.reconcile();
+   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation');
+  }
+ }
  reading(id){
+  if(!this.db.prepare('SELECT 1 FROM v5_reading WHERE id=?').get(id)){
+   // Not drawn through this service: look it up in the private archive (read-only).
+   const a=this.#freshHistory().archivedReading(id);if(!a)throw fail(404,'Unknown reading: not in the service or the archive');return a;
+  }
   const r=this.row(id),out={id,state:r.state,createdAt:r.created_at};
   out.kind=r.kind;
   if(r.receipt){const reg=JSON.parse(r.registration),rc=JSON.parse(r.receipt);

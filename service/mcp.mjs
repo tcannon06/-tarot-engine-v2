@@ -14,7 +14,7 @@ Supplemental spreads: call find_supplemental with the user's description. If it 
 Clarifiers: draw_clarifier clarifies every position of a completed Standard 11 reading (105 cards drawn from the cards remaining in each original deck). Call it only when the user explicitly asks for clarifiers, with the parent reading id.
 Supplemental and clarifier readings are completed with complete_reading exactly like Standard 11 (one line per position: [shortMeaning, interpretation, alternatives]). They are archived but never added to primary tracking; clarifiers return original, clarifier and combined scores.
 Only one reading can be open at a time. If a draw returns existing=true, complete that reading first.
-For trends use get_tracking. If anything looks wrong, call get_reading or get_status and report exactly what they say.`;
+For trends use get_tracking. For history (any past reading, spread histories, spread-by-date tables, card frequencies, Monte Carlo) use query_history; it is read-only and uses stored scores only. Pre-apology question versions are separate versions; proposedEquivalence links are proposals for review, never applied to comparisons. If anything looks wrong, call get_reading or get_status and report exactly what they say.`;
 
 const str={type:'string'};
 const TOOLS=[
@@ -45,7 +45,14 @@ const TOOLS=[
   description:'Clarify every position of a completed Standard 11 reading: 105 cards drawn from the cards remaining in each original deck. Only on the user\'s explicit request.',
   inputSchema:{type:'object',properties:{request:{...str,description:"The user's exact words."},parentId:{...str,description:'The Standard 11 reading id (D2-...).'},clientRequestId:str},required:['request','parentId'],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}},
- {name:'get_reading',title:'Get reading',description:"Get a reading's state, verified cards and results. Use to recover after an error.",
+ {name:'query_history',title:'Query historical readings',
+  description:'Read-only access to all archived readings and stored scores (Dec 6 onward). Modes: list (sessions by date/scope/spread, paged); reading (one archived reading by id, with interpretations); spread_history (every occurrence of one spread family or exact version, stored scores; details=true adds interpretations; paged); spread_by_date (spread-version x date matrix with sessions, positions, sums and pooled index, reconciled to tracking); card_records (bulk card rows, columnar); monte_carlo (on-demand simulation conditioned on actual deck sizes; nothing saved); reconciliation (archive vs ledger vs tracking audit). Default view is Matt-only (adjusted); view=full for all scored positions. Scopes: matt_primary (default), user_mirror, supplemental, clarifier.',
+  inputSchema:{type:'object',properties:{mode:{type:'string',enum:['list','reading','spread_history','spread_by_date','card_records','monte_carlo','reconciliation']},
+   id:str,from:{...str,description:'YYYY-MM-DD (Pacific)'},to:{...str,description:'YYYY-MM-DD (Pacific)'},scope:{type:'string',enum:['matt_primary','user_mirror','supplemental','clarifier']},
+   spread:{...str,description:'Family (RS13) or exact version (RS13-v2)'},view:{type:'string',enum:['adjusted','full']},details:{type:'boolean'},
+   limit:{type:'integer',minimum:1,maximum:500},cursor:{type:'integer',minimum:0},simulations:{type:'integer',minimum:100,maximum:100000},seed:{type:'integer'}},
+   required:['mode'],additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
+ {name:'get_reading',title:'Get reading',description:"Get any reading by id: in-progress service readings (state, cards, results) or archived readings (D2-..., TRACK105-..., older session ids, MIRROR105, SUP, CL) with cards, stored scores and interpretations.",
   inputSchema:{type:'object',properties:{id:str},required:['id'],additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
  {name:'get_presentation',title:'Get formatted reading',description:'Full formatted presentation (grids, interpretations, scores) of an archived reading.',
   inputSchema:{type:'object',properties:{id:str},required:['id'],additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
@@ -65,7 +72,8 @@ async function callTool(service,name,a={}){
   case 'approve_supplemental':return service.approveSupplemental(a);
   case 'draw_supplemental':return service.drawSupplemental({request:a.request,spreads:a.spreads,clientRequestId:a.clientRequestId});
   case 'draw_clarifier':return service.drawClarifier({request:a.request,parentId:a.parentId,clientRequestId:a.clientRequestId});
-  case 'get_reading':return service.reading(needId(a));
+  case 'query_history':return service.history(a);
+  case 'get_reading':{if(typeof a?.id!=='string'||!/^[A-Za-z0-9_.:-]{3,120}$/.test(a.id))throw Object.assign(new Error('Reading id required'),{status:400});return service.reading(a.id)}
   case 'get_presentation':return service.presentation(needId(a));
   case 'get_tracking':return service.tracking({days:Number(a.days||7)});
   case 'get_status':return service.status();
