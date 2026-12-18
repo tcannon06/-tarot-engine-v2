@@ -63,7 +63,17 @@ export class History{
    if(!scope)continue;
    others.set(name,{id:name,scope,path:f,date:f.split('/')[1],registry:byPath.get(f)??null});
   }
-  this.cache={head,builtMs:Date.now()-t0,manifest:man,sessions,rows,others,problems,registry,checkpoint:read(read('reports/latest-cumulative.json').path)};
+  // Integrity findings and notes recorded in the archive (flags only; never alter data).
+  const flags=new Map(),flag=(id,f)=>{if(!flags.has(id))flags.set(id,[]);flags.get(id).push(f)};
+  const findings=read('corrections/2026-12-17/integrity-findings-v1.json');
+  for(const it of findings?.items??[]){
+   const f={id:it.id,status:it.status,finding:it.finding,record:'corrections/2026-12-17/integrity-findings-v1.json'};
+   for(const sid of [...(it.sessions??[]),...(it.session?[it.session]:[]),...Object.values(it.evidenceMatches??{}).flat()])flag(sid,f);
+  }
+  const change=read('corrections/2026-12-17/apology-changeover-note-v2.json');
+  if(change)flag(change.session,{id:'apology-changeover',status:change.wordingInvestigation.wordingStatus,finding:change.wordingInvestigation.finding,record:'corrections/2026-12-17/apology-changeover-note-v2.json'});
+  for(const r of rows)if(r.matrixVersion===null&&r.ledger==='v1')r.scoringVersion='unknown at row level (ledger version: '+v1.version+'; origin: '+r.status+')';
+  this.cache={head,builtMs:Date.now()-t0,flags,manifest:man,sessions,rows,others,problems,registry,checkpoint:read(read('reports/latest-cumulative.json').path)};
   return this.cache;
  }
 
@@ -75,7 +85,7 @@ export class History{
    const spreads=this.#group(s.rows).map(g=>({spread:g.spread,version:g.spread,family:g.family,
     positions:g.rows.map(r=>({position:r.position,question:r.question,card:r.card,...(r.cardAsRecorded?{cardAsRecorded:r.cardAsRecorded}:{}),orientation:r.orientation,score:r.score,eligible:r.eligible,adjusted:r.adjusted,theme:r.theme,
      ...(details?this.#interp(archive,g.spread,r):{})})),...this.#metric(g.rows)}));
-   return {id,source:'archive',scope:s.scope,ledger:s.ledger,date:s.date,time:s.time,timePrecision:s.timePrecision,timeExact:s.timeExact,timeNote:s.timeNote,
+   return {id,source:'archive',scope:s.scope,ledger:s.ledger,integrityFlags:x.flags.get(id)??[],date:s.date,time:s.time,timePrecision:s.timePrecision,timeExact:s.timeExact,timeNote:s.timeNote,
     archivePath:s.archive,positions:s.rows.length,spreads,metrics:{adjusted:this.#metric(s.rows,true),full:this.#metric(s.rows,false)},matrixVersions:[...new Set(s.rows.map(r=>r.matrixVersion))],
     ...(archive?{summary:archive.summary??null}:{interpretationNote:'No structured archive file for this session; cards and scores come from the stored ledger.'})};
   }
@@ -83,15 +93,16 @@ export class History{
   if(!o)return null;
   const a=JSON.parse(this.repo.read(o.path));
   const scorePath=`reports/supplementary/${o.id}-scores-v1.json`,scores=o.scope==='clarifier'&&this.repo.exists(scorePath)?JSON.parse(this.repo.read(scorePath)):null;
-  return {id:o.id,source:'archive',scope:o.scope,path:o.path,date:o.date,time:a.timestamp??a.time??null,parent:a.parent??null,transportId:a.transportId??o.registry?.id??null,
+  const oid=o.id.match(/MIRROR105-[0-9a-f]{12}/)?.[0];
+  return {id:o.id,source:'archive',scope:o.scope,path:o.path,integrityFlags:x.flags.get(o.id)??(oid?x.flags.get(oid):null)??[],date:o.date,time:a.timestamp??a.time??null,parent:a.parent??null,transportId:a.transportId??o.registry?.id??null,
    spreads:(a.spreads??a.records??[]).map(sp=>({spread:sp.spread,summary:sp.summary??null,positions:(sp.positions??[]).map(p=>({position:p.position,question:p.question,card:p.card,orientation:ORIENT[p.orientation]??p.orientation,
     ...(p.score!==undefined?{score:p.score}:{}),...(p.originalCard?{originalCard:p.originalCard,originalOrientation:p.originalOrientation}:{}),
     ...(details?{shortMeaning:p.shortMeaning??null,interpretation:p.interpretation??null,alternatives:p.alternatives??null}:{})}))})),
-   summary:a.summary??null,storedScores:scores?{adjusted:scores.adjusted.total,full:scores.full.total}:(a.scoring??null)};
+   summary:a.summary??null,storedScores:scores?{adjusted:scores.adjusted.total,full:scores.full.total}:(a.scoring??null),...(!scores&&!a.scoring?{scoresStatus:'missing (no stored scores; not zero)'}:{})};
  }
  #archiveRecords(path){
   const raw=this.repo.read(path);if(!raw)return null;
-  const a=JSON.parse(raw),recs=a.completed?.body?.records??a.records??a.spreads??a.readings??null;
+  const a=JSON.parse(raw),recs=a.completed?.body?.records??a.records??a.spreads??a.readings??a.sections?.map(x=>({spread:x.spread,positions:x.rows}))??null;
   if(!Array.isArray(recs))return null;
   const map=new Map();
   for(const sp of recs){
@@ -119,7 +130,7 @@ export class History{
   const x=this.index(),fam=spread?SPREAD_FAMILY(spread):null,inRange=d=>(!from||d>=from)&&(!to||d<=to);
   let items;
   if(scope==='matt_primary')items=[...x.sessions.values()].filter(s=>s.dates.some(inRange)&&(!spread||s.spreads.some(v=>v===spread||SPREAD_FAMILY(v)===fam)))
-   .map(s=>({id:s.id,scope:s.scope,date:s.date,time:s.time,timePrecision:s.timePrecision,timeExact:s.timeExact,positions:s.rows.length,spreads:s.spreads,ledger:s.ledger,archivePath:s.archive,
+   .map(s=>({id:s.id,scope:s.scope,...(x.flags.has(s.id)?{integrityFlags:x.flags.get(s.id).map(f=>f.id)}:{}),date:s.date,time:s.time,timePrecision:s.timePrecision,timeExact:s.timeExact,positions:s.rows.length,spreads:s.spreads,ledger:s.ledger,archivePath:s.archive,
     matrixVersions:[...new Set(s.rows.map(r=>r.matrixVersion))],adjusted:this.#metric(s.rows,true)}));
   else items=[...x.others.values()].filter(o=>o.scope===scope&&inRange(o.date)).map(o=>({id:o.id,scope:o.scope,date:o.date,path:o.path,transportId:o.registry?.id??null}));
   items.sort((a,b)=>String(a.time??a.date).localeCompare(String(b.time??b.date)));
@@ -136,7 +147,7 @@ export class History{
    const s=x.sessions.get(g.rows[0].batch),archive=details&&s.archive?this.#archiveRecords(s.archive):null;
    return {session:s.id,readingId:g.readingId,date:g.rows[0].date,time:g.rows[0].time,timePrecision:g.rows[0].timePrecision,timeExact:g.rows[0].timeExact,
     spread:g.spread,family:g.family,matrixVersions:[...new Set(g.rows.map(r=>r.matrixVersion))],scoringStatus:[...new Set(g.rows.map(r=>r.status))],
-    stored:this.#metric(g.rows,adjusted),archivePath:s.archive,
+    stored:this.#metric(g.rows,adjusted),archivePath:s.archive,...(x.flags.has(s.id)?{integrityFlags:x.flags.get(s.id).map(f=>f.id)}:{}),...(g.rows[0].scoringVersion?{scoringVersion:g.rows[0].scoringVersion}:{}),
     positions:details?g.rows.map(r=>({position:r.position,question:r.question,card:r.card,...(r.cardAsRecorded?{cardAsRecorded:r.cardAsRecorded}:{}),orientation:r.orientation,score:r.score,eligible:r.eligible,adjusted:r.adjusted,theme:r.theme,
      ...this.#interp(archive,g.spread,r)})):g.rows.map(r=>[r.position,r.card,r.orientation,r.score])};
   }).sort((a,b)=>String(a.time).localeCompare(String(b.time)));
@@ -170,6 +181,8 @@ export class History{
  }
  // Proposed (not approved) cross-version links from the historical question registry; display only.
  proposedEquivalence(fam){
+  const review=JSON.parse(this.repo.read('corrections/2026-12-17/question-equivalence-review-v1.json')??'null');
+  if(review)return {status:review.status,record:'corrections/2026-12-17/question-equivalence-review-v1.json',rows:review.rows.filter(r=>r.spread===fam)};
   const reg=JSON.parse(this.repo.read('definitions/question-registry-historical-v1.json')??'{"spreads":[]}');
   return reg.spreads.filter(s=>SPREAD_FAMILY(s.id)===fam).map(s=>({version:s.id,status:'proposed, not approved',registryStatus:reg.status,
    positions:s.positions.map(p=>({position:p.position,question:p.question,marking:p.context,proposedEquivalent:/equivalent/i.test(p.context??'')}))}));
