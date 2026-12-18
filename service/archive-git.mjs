@@ -6,14 +6,28 @@ import {execFileSync} from 'node:child_process';
 import {existsSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 
+export const TRANSIENT=/returned error: (5\d\d|429)|unable to access|Could not resolve host|Connection (reset|refused|timed out)|timed out|early EOF|RPC failed|hung up unexpectedly|gnutls|SSL|TLS|Temporary failure/i;
+const RETRY_DELAYS=(process.env.TAROT_GIT_RETRY_DELAYS??'1000,2000,4000,8000').split(',').filter(Boolean).map(Number);
+const sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);
 export class ArchiveRepo{
  constructor({dir,remote,branch='main',token=null,author='tarot-service'}){
   Object.assign(this,{dir,remote,branch,token,author});
  }
+ // Network commands (fetch, ls-remote, push) retry transient GitHub/network failures with bounded
+ // exponential backoff. A retried push re-sends the same commit, so it can never create a second
+ // write; a real rejection (moved head) is not transient and returns immediately.
  git(args,{input,allowFail=false}={}){
   const auth=this.token?['-c','http.extraHeader=Authorization: Basic '+Buffer.from('x-access-token:'+this.token).toString('base64')]:[];
-  try{return execFileSync('git',[...auth,'-c','core.hooksPath=/dev/null','-c','core.autocrlf=false','-C',this.dir,...args],{input,stdio:['pipe','pipe','pipe'],maxBuffer:256<<20}).toString()}
-  catch(err){if(allowFail)return null;const m=String(err.stderr||err.message).replace(/x-access-token:[^@\s]+/g,'***');throw new Error('git '+args[0]+' failed: '+m.slice(0,300))}
+  const network=['fetch','ls-remote','push'].includes(args[0]),delays=network?RETRY_DELAYS:[];
+  for(let i=0;;i++){
+   try{return execFileSync('git',[...auth,'-c','core.hooksPath=/dev/null','-c','core.autocrlf=false','-C',this.dir,...args],{input,stdio:['pipe','pipe','pipe'],maxBuffer:256<<20}).toString()}
+   catch(err){
+    const m=String(err.stderr||err.message).replace(/x-access-token:[^@\s]+/g,'***'),transient=TRANSIENT.test(m);
+    if(transient&&i<delays.length){sleep(delays[i]);continue}
+    if(allowFail&&!transient)return null;
+    throw Object.assign(new Error('git '+args[0]+' failed: '+m.slice(0,300)),{transient});
+   }
+  }
  }
  init(){
   if(!existsSync(join(this.dir,'.git'))){

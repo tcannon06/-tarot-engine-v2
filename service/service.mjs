@@ -78,6 +78,11 @@ export class ReadingService{
  regPath(id,kind=this.kindOf(id)){return this.synthetic||kind!=='standard'?this.prefix(id,kind)+'registration.json':'draw-v2/registrations/'+id+'/registration.json'}
 
  // ---- public operations -------------------------------------------------------------
+ // Lookup used to report a captured reading when a later archive step failed.
+ clientRequest(clientRequestId){
+  const r=typeof clientRequestId==='string'?this.db.prepare('SELECT id,state,registration FROM v5_reading WHERE client_request_id=?').get(clientRequestId):null;
+  return r?{id:r.id,readingId:JSON.parse(r.registration)?.readingId??null,state:r.state}:null;
+ }
  draw({request,clientRequestId}){return this.exclusive(()=>this.#draw(request,clientRequestId))}
  complete(id,body){return this.exclusive(()=>this.#complete(id,body))}
  drawSupplemental({request,spreads,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads}))}

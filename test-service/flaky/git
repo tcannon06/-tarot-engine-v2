@@ -1,0 +1,13 @@
+#!/bin/bash
+# Test-only git wrapper: fails selected network commands with a GitHub-style 503.
+# FLAKY_PLAN lines: "<subcommand> <count>" -> fail that many times; "<subcommand> always".
+REAL=$(PATH=$(echo "$PATH" | sed "s#$(dirname "$0"):##") command -v git)
+for a in "$@"; do case "$a" in fetch|ls-remote|push) sub=$a; break;; esac; done
+if [ -n "$sub" ] && [ -n "$FLAKY_PLAN" ] && [ -f "$FLAKY_PLAN" ]; then
+  line=$(grep "^$sub " "$FLAKY_PLAN"); n=${line#* }
+  if [ "$n" = "always" ] || { [ -n "$n" ] && [ "$n" -gt 0 ]; }; then
+    [ "$n" != "always" ] && sed -i "s/^$sub .*/$sub $((n-1))/" "$FLAKY_PLAN"
+    echo "fatal: unable to access 'https://github.com/tcannon06/tarot-log.git/': The requested URL returned error: 503" >&2; exit 128
+  fi
+fi
+exec "$REAL" "$@"

@@ -1,3 +1,4 @@
+import {TRANSIENT} from './archive-git.mjs';
 // Model Context Protocol endpoint (Streamable HTTP, JSON responses, stateless) over the same
 // ReadingService. Any MCP client (ChatGPT plugins, Claude connectors) gets the same two-call flow.
 // Access control: the endpoint path carries a long random secret (TAROT_MCP_SECRET).
@@ -10,6 +11,7 @@ When the user explicitly asks for a Standard 11 reading:
 2. Interpret every position individually, in writing, never with code, a template or generated filler. For each position: read the card's actual meaning (not a suit/number keyword) and its orientation against that exact question; say whether it answers the question favourably, unfavourably or mixed, and why; for clarifiers, interpret the clarifier together with the original card at that position and say where they reinforce or contradict each other. Alternatives must be a genuinely different reading for that specific position, never a stock sentence. For each spread write one line per position, in order: [shortMeaning, interpretation, alternatives], plus a spread summary; and one overall summary. The service rejects templated text (repeated alternatives, repeated sentence frames); if rejected, rewrite the text, never draw again.
 3. Call complete_reading once with {id, summary, spreads:[{spread, summary, lines}]} in the drawn order. If it returns an error, fix only the interpretation payload and call complete_reading again with the same id. Never draw again to recover.
 4. Present the reading: for each spread a table of position (questionOverview), card (R if reversed), short meaning and the returned score; then the full interpretations and alternatives; then spread and theme scores and the daily and cumulative tracking from the result. get_presentation returns the service's own formatted version.
+Always pass a new clientRequestId for each new draw (draw_reading, draw_supplemental, draw_clarifier, record_manual_reading). If a result has errorType TEMPORARY_UPSTREAM_UNAVAILABLE, nothing was lost and nothing will be redrawn: wait about a minute, then call the same tool with the same clientRequestId (or same id) to resume. Never start a different draw instead.
 Supplemental spreads: call find_supplemental with the user's description or the spread's name or id. It returns a definition, a bundle (e.g. COMM28) or candidates.
 - approval "resolved": draw it with draw_supplemental (bundle: spreads=["COMM28"]). Dated templates such as COMM28 generate their dates from the reading date; they never need re-approval because the dates changed.
 - approval "confirmation_required": the spread was recovered from the archive. Show the user its exact numbered questions once; after the user confirms them, call approve_supplemental with those exact questions, then draw. It is never asked again.
@@ -120,7 +122,18 @@ async function handle(service,msg){
    const {name,arguments:args}=msg.params??{};
    if(!TOOLS.some(t=>t.name===name))return error(-32602,'Unknown tool: '+name);
    try{const out=await callTool(service,name,args??{});return reply({content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out,isError:false})}
-   catch(err){return reply({content:[{type:'text',text:'Error: '+String(err.message).replace(/x-access-token:[^@\s]+/g,'***').slice(0,600)}],isError:true})}
+   catch(err){
+    const msg=String(err.message).replace(/x-access-token:[^@\s]+/g,'***').slice(0,600);
+    if(err.transient||TRANSIENT.test(msg)){
+     // Upstream (GitHub) outage, not a bad request: report what is already safely recorded and how to resume.
+     const known=DRAW_TOOLS.has(name)&&args?.clientRequestId?service.clientRequest(args.clientRequestId):null,id=known?.id??(typeof args?.id==='string'?args.id:null);
+     const out={ok:false,errorType:'TEMPORARY_UPSTREAM_UNAVAILABLE',retryable:true,...(id?{id}:{}),...(known?{readingId:known.readingId,state:known.state}:{}),
+      detail:msg,instruction:known||id?'The archive (GitHub) was temporarily unavailable after retries. Nothing was lost and no cards will be redrawn. Wait a minute, then call the same tool again with the same '+(known?'clientRequestId':'id')+' to resume.'
+       :'The archive (GitHub) was temporarily unavailable after retries. No reading was started. Wait a minute and call the same tool again with the same clientRequestId.'};
+     return reply({content:[{type:'text',text:JSON.stringify(out)}],structuredContent:out,isError:false});
+    }
+    return reply({content:[{type:'text',text:'Error: '+msg}],isError:true});
+   }
   }
   case 'resources/list':return reply({resources:[]});
   case 'prompts/list':return reply({prompts:[]});
@@ -128,6 +141,7 @@ async function handle(service,msg){
  }
 }
 
+const DRAW_TOOLS=new Set(['draw_reading','draw_supplemental','draw_clarifier','record_manual_reading']);
 export function mcpHandler(service,secret){
  if(!secret||secret.length<32)return null;
  const digest=x=>createHash('sha256').update(x).digest(),want=digest(secret);
