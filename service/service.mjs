@@ -24,6 +24,7 @@ import {communicationHistory} from './communication.mjs';
 import {coverage} from './coverage.mjs';
 import * as interp from './interp.mjs';
 import * as exp from './experiments.mjs';
+import {yesNoHistory} from './yesno.mjs';
 import {createHash} from 'node:crypto';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
@@ -124,7 +125,8 @@ export class ReadingService{
   if(view==='groups')return {...base,groups:agg.groups};
   return {...base,totals:agg.totals,excludedSpreadVersions:r.excludedSpreadVersions};
  }
- drawSupplemental({request,spreads,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads}))}
+ drawSupplemental({request,spreads,clientRequestId,question}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads,question}))}
+ drawYesNo({request,question,clientRequestId}){return this.drawSupplemental({request,question,clientRequestId,spreads:['YN01']})}
  drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
  // Unfinished readings with their original cards and the exact completion schema (no state change).
  openReadings(){
@@ -284,8 +286,9 @@ export class ReadingService{
    case 'manual_comparison':{core.require(typeof q.id==='string','id required');return h.manualComparison(q)}
    case 'csc':return this.#cscQuery(q);
    case 'supplemental_catalog':{this.#freshHistory();const head=this.repo.head();if(this.coverageCache?.head!==head)this.coverageCache={head,v:coverage(this.repo,JSON.parse(this.repo.read(sup.CATALOG)))};return this.coverageCache.v}
+   case 'yes_no':{this.#freshHistory();return yesNoHistory(this.repo,q)}
    case 'communication':{this.#freshHistory();try{return communicationHistory(this.repo,q)}catch(e){throw fail(e.status??400,e.message)}}
-   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc, communication, supplemental_catalog');
+   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc, communication, supplemental_catalog, yes_no');
   }
  }
  reading(id){
@@ -364,7 +367,7 @@ export class ReadingService{
    note:'NO NEW CARDS WERE DRAWN. This is the earlier unfinished '+v.kind+' reading '+v.id+' with its original cards. Complete it with complete_reading using completionSchema; then request the new draw again.'};
   throw fail(503,'Reading '+open.id+' is '+v.state+' and the private archive could not be reached to finish it. Retry shortly; no new cards will be drawn until it is resolved.');
  }
- #drawSupplementary(kind,request,clientRequestId,{spreads,parentId}){
+ #drawSupplementary(kind,request,clientRequestId,{spreads,parentId,question}){
   core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
   const gate=this.#openGate(clientRequestId,'extra');if(gate)return gate;
   this.repo.sync();
@@ -372,9 +375,9 @@ export class ReadingService{
   let planned,readingId;
   if(kind==='supplemental'){
    core.require(Array.isArray(spreads)&&spreads.every(x=>typeof x==='string'),'List the supplemental spread ids to draw');
-   const catalogRaw=this.repo.read(sup.CATALOG),probe=cat.plan({catalogRaw,ids:spreads,readingId:'probe',date});
-   readingId=probe.bundle?`SUP-${probe.bundle.id}-${date.replaceAll('-','')}-${id.slice(3,15)}`:sup.readingName(kind,{spreads:probe.spreads.map(x=>x.spread),id,date,cards:probe.expectedCards});
-   planned=cat.plan({catalogRaw,ids:spreads,readingId,date});
+   const catalogRaw=this.repo.read(sup.CATALOG),probe=cat.plan({catalogRaw,ids:spreads,readingId:'probe',date,question});
+   readingId=probe.spreads[0]?.yesNo?`YN01-${date.replaceAll('-','')}-${id.slice(3,15)}`:probe.bundle?`SUP-${probe.bundle.id}-${date.replaceAll('-','')}-${id.slice(3,15)}`:sup.readingName(kind,{spreads:probe.spreads.map(x=>x.spread),id,date,cards:probe.expectedCards});
+   planned=cat.plan({catalogRaw,ids:spreads,readingId,date,question});
   }else if(this.#supParent(parentId)){
    const sp=this.#supParent(parentId);planned=supclar.plan({repo:this.repo,registry:sp.registry,parentId,synthetic:this.synthetic,syntheticParent:sp.parent,syntheticPriors:sp.priors});
    readingId=supclar.readingName({parentReadingId:planned.parent.id,id,date,cards:planned.expectedCards});
@@ -394,7 +397,7 @@ export class ReadingService{
  #plan(id,reg){
   this.repo.sync();
   if(reg.mode==='supplemental'){
-   const catalogRaw=this.repo.read(sup.CATALOG),p=cat.plan({catalogRaw,ids:reg.bundle?[reg.bundle.id]:reg.spreads.map(s=>s.spread),readingId:reg.readingId,date:reg.registeredAt.slice(0,10)});
+   const catalogRaw=this.repo.read(sup.CATALOG),p=cat.plan({catalogRaw,ids:reg.bundle?[reg.bundle.id]:reg.spreads.map(s=>s.spread),readingId:reg.readingId,date:reg.registeredAt.slice(0,10),question:reg.spreads[0]?.yesNo?reg.spreads[0].positions[0].question:undefined});
    if(p.catalogBlob!==reg.catalogBlob||!isDeepStrictEqual(p.spreads,reg.spreads))throw fail(409,'The supplemental definitions changed after registration; no cards were drawn');
    return p.plan;
   }
@@ -532,7 +535,7 @@ export class ReadingService{
   const labelled=!!reg.bundle?.scoring,interpretations={summary:body.summary,spreads:body.spreads.map(x=>({spread:x?.spread,summary:x?.summary,lines:x?.lines,...(labelled?{labels:x?.labels}:{})}))};
   if(labelled)interpretations.spreads.forEach((x,i)=>{const n=reg.spreads[i]?.positions.length;
    if(!(Array.isArray(x.labels)&&x.labels.length===n&&x.labels.every(v=>Number.isInteger(v)&&v>=-2&&v<=2)))throw fail(400,`Interpretation rejected: ${x.spread??'spread '+(i+1)} needs labels: one whole number from -2 to 2 per position (${Object.entries(reg.bundle.scoring.scale).map(([k,v])=>k+' '+v).join(', ')})`)});
-  if(reg.parentKind!=='supplemental')interpretations.spreads.forEach((x,i)=>{if(Array.isArray(x.lines)&&x.lines.some(l=>Array.isArray(l)&&l.length!==3))throw fail(400,'Interpretation rejected: spread '+(i+1)+' lines must be [shortMeaning, interpretation, alternatives]')});
+  if(reg.parentKind!=='supplemental'&&!reg.spreads.some(x=>x.yesNo))interpretations.spreads.forEach((x,i)=>{if(Array.isArray(x.lines)&&x.lines.some(l=>Array.isArray(l)&&l.length!==3))throw fail(400,'Interpretation rejected: spread '+(i+1)+' lines must be [shortMeaning, interpretation, alternatives]')});
   let assembled;try{assembled=this.#assemble(id,reg,receipt,interpretations)}catch(err){throw fail(400,'Interpretation rejected: '+err.message)}
   requireQuality(assembled.archive.spreads.flatMap(s=>s.positions));
   return interpretations;
@@ -546,7 +549,9 @@ export class ReadingService{
   const r=this.row(id),parentRaw=reg.parent?this.repo.read(reg.parentPath):null;
   if(reg.parent)core.require(parentRaw&&core.blob(parentRaw)===reg.parentBlob,'Parent archive changed');
   if(reg.parentKind==='supplemental')return {archive:supclar.assemble({reg,receipt,proof:this.#proof(id,r,reg),interpretations,parent:JSON.parse(parentRaw)}),parentRaw};
-  const a=assembleSupplementary({verified:{reg,receipt,proof:this.#proof(id,r,reg)},interpretations:{...interpretations,spreads:interpretations.spreads.map(({labels,...x})=>x)},parentFile:reg.parent?{content:parentRaw.toString('utf8'),sha:reg.parentBlob}:null});
+  const yn=reg.spreads.some(x=>x.yesNo);
+  const a=assembleSupplementary({verified:{reg,receipt,proof:this.#proof(id,r,reg)},interpretations:{...interpretations,spreads:interpretations.spreads.map(({labels,...x})=>yn?{...x,lines:x.lines.map(l=>l.slice(0,3))}:x)},parentFile:reg.parent?{content:parentRaw.toString('utf8'),sha:reg.parentBlob}:null});
+  if(yn){a.readingType='yes_no';a.spreads.forEach((s,i)=>s.positions.forEach((p,j)=>{p.determination=interpretations.spreads[i].lines[j][3].trim().toLowerCase()}));a.determination=a.spreads[0].positions[0].determination}
   if(reg.bundle?.scoring){const scale=reg.bundle.scoring.scale;
    a.spreads.forEach((s,i)=>s.positions.forEach((p,j)=>{const v=interpretations.spreads[i].labels[j];p.labelScore=v;p.label=scale[String(v)]}));
    a.bundle={id:reg.bundle.id,version:reg.bundle.version,title:reg.bundle.title,scoring:reg.bundle.scoring};}

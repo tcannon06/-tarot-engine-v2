@@ -57,5 +57,18 @@ test('completion workflow: schemas, all-at-once validation, idempotency, recover
   const e3=await s.complete(sc.id,named(sc.draw)).catch(e=>e);assert.match(e3.message,/3 problems/);assert.match(e3.message,/combinedInterpretation missing/);
   const r3=await s.complete(sc.id,named(sc.draw,true));assert.equal(r3.state,'archived');
   assert.equal((await s.openReadings()).open.length,0);
+  // YN01 free-question yes/no: no approval, one card, determination required and validated
+  assert.equal(s.findSupplemental('yes/no').drawWith.tool,'draw_yes_no');
+  await assert.rejects(s.drawYesNo({request:'yes or no?',question:''}),/exact question/);
+  const yn=await s.drawYesNo({request:'Synthetic: ask the cards yes or no',question:'Synthetic test question?',clientRequestId:'yn-1'});
+  assert.equal(yn.completionSchema.readingType,'yes_no');assert.equal(yn.draw.spreads[0].positions.length,1);assert.equal(yn.draw.spreads[0].positions[0].question,'Synthetic test question?');
+  assert.match(yn.draw.readingId,/^YN01-\d{8}-/);
+  assert.equal((await s.drawYesNo({request:'again',question:'Synthetic test question?',clientRequestId:'yn-1'})).newCardsDrawn,false,'same request id never draws twice');
+  const yb=named(yn.draw);const e4=await s.complete(yn.id,yb).catch(e=>e);assert.match(e4.message,/determination missing/);
+  yb.spreads[0].positions[0].determination='maybe';assert.match((await s.complete(yn.id,yb).catch(e=>e)).message,/yes, no or inconclusive/);
+  yb.spreads[0].positions[0].determination='Inconclusive';const yr=await s.complete(yn.id,yb);assert.equal(yr.state,'archived');assert.equal(yr.scores,null);
+  const ya=JSON.parse(git(bare,'show',`service-qa:qa/service-v5/${yn.id}/archive.json`));assert.equal(ya.determination,'inconclusive');assert.equal(ya.readingType,'yes_no');assert.equal(ya.spreads[0].positions[0].question,'Synthetic test question?');
+  const h=await s.history({mode:'yes_no'});
+  assert.deepEqual(h.readings.filter(r=>r.id.startsWith('YN01-5fa3')||r.id.startsWith('YN01-a884')).map(r=>[r.card,r.determination]),[['Two of Cups',null],['Ace of Swords','yes']],'historical values as recorded; no inferred determination');
  }finally{rmSync(dir,{recursive:true,force:true})}
 });

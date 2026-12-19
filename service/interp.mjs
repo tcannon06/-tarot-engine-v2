@@ -7,13 +7,15 @@ const BASE=['shortMeaning','interpretation','alternatives'];
 
 // readingType + per-position fields + per-spread requirements, from the registration.
 export function schemaFor(kind,reg){
- const type=kind==='standard'?'standard':kind==='manual'?'manual':kind==='clarifier'?(reg.parentKind==='supplemental'?'supplemental_clarifier':'standard_clarifier'):'supplemental';
- const fields=type==='supplemental_clarifier'?[...BASE,'combinedInterpretation']:BASE;
+ const yn=reg.spreads.some(s=>s.yesNo);
+ const type=kind==='standard'?'standard':kind==='manual'?'manual':kind==='clarifier'?(reg.parentKind==='supplemental'?'supplemental_clarifier':'standard_clarifier'):yn?'yes_no':'supplemental';
+ const fields=type==='supplemental_clarifier'?[...BASE,'combinedInterpretation']:type==='yes_no'?[...BASE,'determination']:BASE;
  const labels=!!reg.bundle?.scoring;
  const spreads=reg.spreads.map(s=>({spread:s.spread,positions:s.positions.length,...(labels?{labels:'one whole number per position, -2 to 2'}:{})}));
  const ex=spreads[0];
  return {readingType:type,positionFields:fields,
   ...(type==='supplemental_clarifier'?{combinedInterpretation:'answers the position\'s question using the original card and the clarifier card together'}:{}),
+  ...(type==='yes_no'?{determination:'one of: yes, no, inconclusive (symbolic reading of the card for this exact question)'}:{}),
   ...(type==='standard_clarifier'?{note:'Standard 11 clarifiers take exactly the three fields; there is no combinedInterpretation field (combined scores are calculated by the service).'}:{}),
   ...(labels?{labelScale:reg.bundle.scoring.scale}:{}),
   spreads,totalPositions:spreads.reduce((n,s)=>n+s.positions,0),
@@ -49,7 +51,7 @@ export function normalize(schema,body){
     if(extra.length)errs.push(`${at}: unexpected field(s) ${extra.join(', ')} for a ${schema.readingType} reading (allowed: ${fields.join(', ')})`);
     vals=fields.map(f=>p[f]);
    }else{errs.push(`${at}: must be an object {${fields.join(', ')}}`);return null}
-   fields.forEach((f,k)=>{if(typeof vals[k]!=='string'||!vals[k].trim())errs.push(`${at}: ${f} missing or empty`)});
+   fields.forEach((f,k)=>{if(typeof vals[k]!=='string'||!vals[k].trim())errs.push(`${at}: ${f} missing or empty`);else if(f==='determination'&&!['yes','no','inconclusive'].includes(vals[k].trim().toLowerCase()))errs.push(`${at}: determination must be yes, no or inconclusive`)});
    return vals.slice(0,fields.length);
   });
   let labels;

@@ -47,6 +47,9 @@ export function approvalBasis(catalog,d){
  return st;
 }
 
+// Free-question spreads (YN01): the question is supplied with each draw, so no per-question approval.
+export function freeQuestionOf(catalog,id){const q=norm(id);return (catalog.freeQuestionSpreads??[]).find(f=>norm(f.spread)===q||(f.aliases??[]).some(a=>norm(a)===q))??null}
+
 // Expand requested ids: a bundle id/alias becomes its members (alone, in archived order).
 export function expand(catalog,ids){
  require(Array.isArray(ids)&&ids.length>0&&ids.every(x=>typeof x==='string'),'List the supplemental spread ids to draw');
@@ -57,11 +60,15 @@ export function expand(catalog,ids){
  return {spreadIds:[...b.members],bundle:{id:b.bundle,version:b.version,title:b.title,scoring:b.scoring??null}};
 }
 
-export function plan({catalogRaw,ids,readingId,date}){
+export function plan({catalogRaw,ids,readingId,date,question}){
  const catalog=JSON.parse(catalogRaw),{spreadIds,bundle}=expand(catalog,ids);
  require(spreadIds.length<=30&&new Set(spreadIds).size===spreadIds.length,'Choose 1 to 30 distinct supplemental spreads');
  const defs=new Map();for(const d of catalog.spreads){require(!defs.has(d.spread),'Duplicate catalog definition '+d.spread);defs.set(d.spread,d)}
  const spreads=spreadIds.map(id=>{
+  const fq=question!==undefined&&freeQuestionOf(catalog,id);   // YN01 with a question = free-question draw; without one, the recovered fixed-question entry
+  if(fq){require(typeof question==='string'&&question.trim().length>=3&&question.length<=500,'A yes/no draw needs the exact question (3 to 500 characters)');
+   require(spreadIds.length===1,'Draw a yes/no question on its own');
+   return {spread:fq.spread,positions:[{position:1,question:question.trim()}],definitionSource:fq.source,yesNo:true};}
   const d=defs.get(id);require(d,'Unknown supplemental spread '+id+'. Use find_supplemental to look it up.');
   const st=status(catalog,d);
   require(st==='resolved',st==='confirmation_required'?`Spread ${id} was recovered from the archive. Show the user its exact questions once; after the user confirms them call approve_supplemental with those exact questions, then draw.`
@@ -85,6 +92,8 @@ export function find(catalog,query,date){
    ...(d.recovered?{recoveredFrom:d.source.readingIds?.length?d.source.readingIds:d.source.files.map(f=>f.path),uses:d.source.uses}:{}),
    ...(d.supersedes?{supersedes:d.supersedes}:{}),
    ...(vers.length>1?{versions:vers.map(x=>({spread:x.spread,approval:status(catalog,x),current:!all.some(y=>y.supersedes===x.spread)}))}:{})}};
+ const fq=freeQuestionOf(catalog,query)??(/\byes\s*\/?\s*no\b|\byn01\b/i.test(query)?(catalog.freeQuestionSpreads??[])[0]:null);
+ if(fq)return {state:'resolved',freeQuestion:{spread:fq.spread,title:fq.title,cardCount:1,determination:fq.determination,note:'Any question; no approval needed. Draw with draw_yes_no.'},drawWith:{tool:'draw_yes_no'}};
  const b=bundleOf(catalog,query)??(catalog.bundles??[]).find(b=>[b.bundle,...b.aliases].some(a=>(' '+q+' ').includes(' '+norm(a)+' ')));
  if(b){const members=b.members.map(id=>all.find(d=>d.spread===id));
   const st=members.every(d=>status(catalog,d)==='resolved')?'resolved':'approval_required';

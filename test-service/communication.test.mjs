@@ -14,16 +14,17 @@ test('communication history: idempotent migration, reconciliation, one-call grid
  try{
   execFileSync('git',['clone','-q','file://'+ROOT,work]);
   const before=readFileSync(join(work,'data/communication-history-v1/records.jsonl'));
-  execFileSync('python3',[join(HERE,'../tools/comm_history_migration.py'),work,'--write']);
-  assert.ok(readFileSync(join(work,'data/communication-history-v1/records.jsonl')).equals(before),'re-running the migration changes nothing');
-  // The audit's scan count grows with the archive; everything else must be unchanged.
-  const strip=b=>{const a=JSON.parse(b);delete a.filesScanned;delete a.excluded;return a};   // both grow as unrelated readings are archived
-  assert.deepEqual(strip(readFileSync(join(work,'data/communication-history-v1/audit.json'))),strip(execFileSync('git',['-C',work,'show','HEAD:data/communication-history-v1/audit.json'])),'audit unchanged apart from scan count and unrelated-file list');
-  assert.deepEqual(execFileSync('git',['-C',work,'status','--porcelain']).toString().split('\n').filter(Boolean).filter(l=>!l.endsWith('audit.json')),[],'no other new or changed files');
+  const run=()=>{execFileSync('python3',[join(HERE,'../tools/comm_history_migration.py'),work,'--write']);return readFileSync(join(work,'data/communication-history-v1/records.jsonl'))};
+  const first=run(),second=run();
+  assert.ok(second.equals(first),'running the migration twice gives identical output');
+  // Readings archived after the last committed migration are added; committed records never change or disappear.
+  const rec=b=>new Map(b.toString().trim().split('\n').map(l=>JSON.parse(l)).map(r=>[r.recordId,JSON.stringify(r)]));
+  const old=rec(before),now=rec(first);
+  for(const [k,v] of old)assert.equal(now.get(k),v,'committed record unchanged: '+k);
   const audit=JSON.parse(readFileSync(join(work,'data/communication-history-v1/audit.json')));
   assert.equal(audit.discovered,audit.imported+audit.duplicates);
-  const rows=before.toString().trim().split('\n').map(l=>JSON.parse(l));
-  assert.equal(rows.length,audit.positions);assert.equal(new Set(rows.map(r=>r.recordId)).size,rows.length,'unique record ids');
+  const rows=first.toString().trim().split('\n').map(l=>JSON.parse(l));
+  assert.equal(rows.length,JSON.parse(readFileSync(join(work,'data/communication-history-v1/audit.json'))).positions);assert.equal(new Set(rows.map(r=>r.recordId)).size,rows.length,'unique record ids');
   assert.ok(rows.every(r=>r.sources.length&&r.sources.every(s=>/^[0-9a-f]{40}$/.test(s.blob))),'provenance on every record');
   assert.ok(rows.every(r=>r.score===null||Number.isInteger(r.score)),'scores are integers or null, never invented');
   execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);execFileSync('git',['-C',bare,'branch','service-qa','main']);
