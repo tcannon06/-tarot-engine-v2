@@ -1,0 +1,61 @@
+// Completion workflow across all reading types (synthetic only): explicit schema in every draw,
+// named fields, all problems reported at once without state change, idempotent retries, clear
+// existing-vs-new draw status, open-reading recovery, and service-recorded proposal text.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {lines} from './text.mjs';
+import {ReadingService} from '../service/service.mjs';
+const ROOT=process.env.TAROT_LOG_ROOT,git=(d,...a)=>execFileSync('git',['-C',d,...a]).toString().trim();
+const F3=['shortMeaning','interpretation','alternatives'];
+// Named-field form of the synthetic text, optionally adding combinedInterpretation.
+const named=(draw,withCombined=false)=>{const b=lines(draw);return {...b,spreads:b.spreads.map((s,i)=>({spread:s.spread,summary:s.summary,positions:s.lines.map((l,j)=>({position:j+1,...Object.fromEntries(F3.map((f,k)=>[f,l[k]])),
+ ...(withCombined?{combinedInterpretation:`Together the original ${draw.spreads[i].positions[j].originalCard} and the clarifier ${draw.spreads[i].positions[j].card} answer position ${j+1} of ${s.spread} with ${['more','less','slower','partial','clearer'][(i+j)%5]} movement.`}:{})}))}))}};
+
+test('completion workflow: schemas, all-at-once validation, idempotency, recovery, proposals',{skip:!ROOT&&'private archive clone not configured',timeout:300000},async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tarot-interp-')),bare=join(dir,'origin.git');
+ execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);git(bare,'branch','service-qa','main');
+ try{
+  const s=new ReadingService({dataDir:join(dir,'data'),remote:bare,synthetic:true}).init();
+  // Standard 11
+  const d=await s.draw({request:'standard',clientRequestId:'i-1'});
+  assert.equal(d.drawStatus,'new_draw');assert.equal(d.newCardsDrawn,true);
+  assert.equal(d.completionSchema.readingType,'standard');assert.equal(d.completionSchema.spreads.length,11);assert.deepEqual(d.completionSchema.positionFields,F3);
+  assert.equal(d.completionSchema.totalPositions,105);
+  const again=await s.draw({request:'standard again'});
+  assert.equal(again.drawStatus,'existing_reading_returned');assert.equal(again.newCardsDrawn,false);assert.equal(again.id,d.id);assert.deepEqual(again.draw,d.draw);
+  const good=named(d.draw),bad=structuredClone(good);
+  delete bad.spreads[0].positions[0].interpretation;bad.spreads[2].positions[1].alternatives='';bad.spreads[4].positions.pop();bad.spreads[5].positions[0].combinedInterpretation='x';
+  const err=await s.complete(d.id,bad).catch(e=>e);
+  assert.match(err.message,/4 problems/);for(const t of ['position 1: interpretation missing','position 2: alternatives missing','expected','unexpected field(s) combinedInterpretation'])assert.ok(err.message.includes(t),t);
+  assert.equal(s.reading(d.id).state,'captured','rejection changes nothing');assert.deepEqual(s.reading(d.id).draw,d.draw);
+  assert.equal((await s.openReadings()).open.length,1);
+  const c=await s.complete(d.id,good);assert.equal(c.state,'archived');
+  assert.deepEqual(await s.complete(d.id,good),c,'retry is idempotent');assert.deepEqual(await s.complete(d.id,lines(d.draw)),c,'positional arrays are the same submission');
+  // Standard 11 clarifier: three fields; a fourth is reported for every position at once
+  const cl=await s.drawClarifier({request:'clarify',parentId:d.id});
+  assert.equal(cl.completionSchema.readingType,'standard_clarifier');assert.equal(cl.completionSchema.totalPositions,105);
+  const e2=await s.complete(cl.id,named(cl.draw,true)).catch(e=>e);assert.match(e2.message,/105 problems/);
+  await s.complete(cl.id,named(cl.draw));
+  // Supplemental via service-recorded proposal
+  const pr=s.proposeSupplemental({spread:'QA06-synthetic-v1',title:'Synthetic test',positions:[1,2,3].map(i=>({position:i,question:`Synthetic question ${i}?`})),assumption:'Synthetic assumption'});
+  assert.match(pr.proposalText,/^QA06-synthetic-v1 — Synthetic test\n1\. Synthetic question 1\?/);assert.match(pr.proposalText,/Assumption: Synthetic assumption/);
+  assert.equal(s.proposeSupplemental({spread:'QA06-synthetic-v1',title:'Synthetic test',positions:[1,2,3].map(i=>({position:i,question:`Synthetic question ${i}?`})),assumption:'Synthetic assumption'}).proposalId,pr.proposalId);
+  await assert.rejects(s.approveSupplemental({proposalId:'P-unknown',approvalMessage:'yes'}),/Unknown proposalId/);
+  await s.approveSupplemental({proposalId:pr.proposalId,approvalMessage:'I approve QA06 exactly as presented.'});
+  const cat=JSON.parse(git(bare,'show','service-qa:definitions/supplemental-spread-index-v1.json')).spreads.find(x=>x.spread==='QA06-synthetic-v1');
+  assert.equal(cat.questionApprovalEvidence.proposalMessage,pr.proposalText,'exact proposal text preserved');assert.equal(cat.questionApprovalEvidence.proposalId,pr.proposalId);assert.equal(cat.assumption,'Synthetic assumption');
+  const sp=await s.drawSupplemental({request:'QA06',spreads:['QA06-synthetic-v1']});
+  assert.equal(sp.completionSchema.readingType,'supplemental');assert.deepEqual(sp.completionSchema.spreads,[{spread:'QA06-synthetic-v1',positions:3}]);
+  await s.complete(sp.id,named(sp.draw));
+  // Supplemental clarifier: combinedInterpretation required, all missing ones reported together
+  const sc=await s.drawClarifier({request:'clarify QA06',parentId:sp.draw.readingId});
+  assert.equal(sc.completionSchema.readingType,'supplemental_clarifier');assert.ok(sc.completionSchema.positionFields.includes('combinedInterpretation'));
+  const e3=await s.complete(sc.id,named(sc.draw)).catch(e=>e);assert.match(e3.message,/3 problems/);assert.match(e3.message,/combinedInterpretation missing/);
+  const r3=await s.complete(sc.id,named(sc.draw,true));assert.equal(r3.state,'archived');
+  assert.equal((await s.openReadings()).open.length,0);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});

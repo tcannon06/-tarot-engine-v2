@@ -22,6 +22,8 @@ import * as supclar from './supclar.mjs';
 import * as csc from './csc.mjs';
 import {communicationHistory} from './communication.mjs';
 import {coverage} from './coverage.mjs';
+import * as interp from './interp.mjs';
+import {createHash} from 'node:crypto';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
 import {History} from './history.mjs';
@@ -52,6 +54,7 @@ export class ReadingService{
   this.db=e.open(join(this.dataDir,'service.sqlite'));
   this.db.exec(`CREATE TABLE IF NOT EXISTS v5_reading(id TEXT PRIMARY KEY,client_request_id TEXT UNIQUE,created_at TEXT NOT NULL,state TEXT NOT NULL,
    registration BLOB NOT NULL,reservation_commit TEXT,receipt BLOB,receipt_commit TEXT,submission BLOB,archive_path TEXT,archive_commit TEXT,completion BLOB,error TEXT);
+   CREATE TABLE IF NOT EXISTS v5_proposal(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,body TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS v5_event(seq INTEGER PRIMARY KEY AUTOINCREMENT,reading TEXT NOT NULL,at TEXT NOT NULL,event TEXT NOT NULL,detail TEXT);
    CREATE TRIGGER IF NOT EXISTS immutable_v5_event_UPDATE BEFORE UPDATE ON v5_event BEGIN SELECT RAISE(ABORT,'append only'); END;
    CREATE TRIGGER IF NOT EXISTS immutable_v5_event_DELETE BEFORE DELETE ON v5_event BEGIN SELECT RAISE(ABORT,'append only'); END;`);
@@ -121,7 +124,32 @@ export class ReadingService{
  }
  drawSupplemental({request,spreads,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads}))}
  drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
- approveSupplemental(args){return this.exclusive(()=>this.#approveSupplemental(args))}
+ // Unfinished readings with their original cards and the exact completion schema (no state change).
+ openReadings(){
+  const rows=this.db.prepare("SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') ORDER BY created_at").all();
+  return {open:rows.map(r=>{try{this.#recover(r.id)}catch{}return this.reading(r.id)}).filter(v=>v.state!=='archived'),
+   note:'Complete each with complete_reading using its completionSchema. Cards are never redrawn; resubmitting after a rejection is always safe.'};
+ }
+ // The service writes the proposal text; the assistant shows it verbatim and approval refers to it by id.
+ proposeSupplemental({spread,title,positions,assumption,supersedes}){
+  core.require(typeof spread==='string'&&/^[A-Za-z0-9][\w.-]{1,60}$/.test(spread),'spread id required');
+  const q=sup.orderedQuestions(positions);
+  for(const [k,v] of [['title',title],['assumption',assumption],['supersedes',supersedes]])if(v!==undefined)core.require(typeof v==='string'&&v.trim(),k+' must be text');
+  const text=[`${spread}${title?' — '+title:''}`,...q.map(p=>`${p.position}. ${p.question}`),...(assumption?['Assumption: '+assumption]:[]),...(supersedes?['Replaces: '+supersedes+' (which stays unchanged)']:[])].join('\n');
+  const body={spread,...(title?{title}:{}),positions:q,...(assumption?{assumption}:{}),...(supersedes?{supersedes}:{}),proposalText:text};
+  const id='P-'+createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0,16);
+  this.db.prepare('INSERT OR IGNORE INTO v5_proposal(id,created_at,body) VALUES(?,?,?)').run(id,core.pacificNow(this.now()),JSON.stringify(body));
+  return {proposalId:id,proposalText:text,instruction:'Show proposalText to the user exactly as written, then stop. After the user explicitly approves, call approve_supplemental with this proposalId and the user\'s exact approval words.'};
+ }
+ async approveSupplemental(args){
+  if(args?.proposalId!==undefined){
+   const row=this.db.prepare('SELECT body FROM v5_proposal WHERE id=?').get(String(args.proposalId));
+   if(!row)throw fail(404,'Unknown proposalId; call propose_supplemental and show the user its proposalText first');
+   const b=JSON.parse(row.body);
+   return this.exclusive(()=>this.#approveSupplemental({spread:b.spread,title:b.title,positions:b.positions,assumption:b.assumption,supersedes:b.supersedes,proposalMessage:b.proposalText,approvalMessage:args.approvalMessage,proposalId:args.proposalId}));
+  }
+  return this.exclusive(()=>this.#approveSupplemental(args));
+ }
  reviseInterpretation(args){return this.exclusive(()=>this.#reviseInterpretation(args))}
  recordManual(args){return this.exclusive(()=>this.#recordManual(args))}
  // Manual (physical) reading: cards reported by the user are committed to the archive before any
@@ -130,7 +158,7 @@ export class ReadingService{
   core.require(typeof request==='string'&&request.trim(),'Exact user request required');
   core.require(typeof reportedText==='string'&&reportedText.trim()&&reportedText.length<=6000,"The user's exact card report (verbatim) is required");
   core.require(drawnAt===undefined||drawnAt===null||(typeof drawnAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}:\d{2})$/.test(drawnAt)),'drawnAt must be an offset-aware time such as 2026-12-17T20:15-08:00, or omitted');
-  if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r)return {...this.reading(r.id),existing:true}}
+  if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r)return {...this.reading(r.id),existing:true,drawStatus:'existing_reading_returned',newCardsDrawn:false,reason:'same clientRequestId as an earlier request'}}
   this.repo.sync();this.lastSync=Date.now();
   const planned=manual.planManual({config:this.config,catalog:JSON.parse(this.repo.read(sup.CATALOG)),spreads});
   const id='D2-'+randomUUID().replaceAll('-',''),recordedAt=core.pacificNow(this.now()),date=(drawnAt??recordedAt).slice(0,10);
@@ -143,7 +171,7 @@ export class ReadingService{
    spreads:planned};
   this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'recorded',JSON.stringify(reg),'manual');
   this.event(id,'recorded');this.#commitManualCards(id);
-  return {...this.reading(id),note:'Cards recorded in the archive before interpretation. Complete with complete_reading using this id.'};
+  return {...this.reading(id),drawStatus:'new_draw',newCardsDrawn:true,note:'Cards recorded in the archive before interpretation. Complete with complete_reading using this id and completionSchema.'};
  }
  #manualPath(id){return this.synthetic?'qa/service-v5/'+id+'/manual-cards.json':'draw-v2/manual-captures/'+id+'/cards.json'}
  #commitManualCards(id){
@@ -257,6 +285,7 @@ export class ReadingService{
   }
   const r=this.row(id),out={id,state:r.state,createdAt:r.created_at};
   out.kind=r.kind;
+  if(r.receipt&&['captured','completed','archive_pending'].includes(r.state))out.completionSchema=interp.schemaFor(r.kind,JSON.parse(r.registration));
   if(r.receipt){const reg=JSON.parse(r.registration),rc=JSON.parse(r.receipt);
    out.draw=r.kind==='manual'?{readingId:reg.readingId,kind:'manual',reportedText:reg.reportedText,drawnAt:reg.drawnAt,timePrecision:reg.timePrecision,spreads:reg.spreads.map(x=>({spread:x.spread,positions:x.positions.map(p=>({position:p.position,question:p.question,card:p.card,orientation:p.orientation==='R'?'Reversed':'Upright',...(p.cardAsReported?{cardAsReported:p.cardAsReported}:{})}))}))}
     :r.kind==='standard'?core.drawView(reg,rc,this.overviews):reg.parentKind==='supplemental'?supclar.drawView(reg,rc,this.#parentArchive(reg)):sup.drawView(reg,rc,reg.parent?this.#parentArchive(reg):null);}
@@ -309,19 +338,20 @@ export class ReadingService{
   this.event(id,'registered');this.crashPoint('after_register');
   this.#reserve(id);this.crashPoint('after_reserve');
   this.#execute(id);
-  return this.reading(id);
+  return {...this.reading(id),drawStatus:'new_draw',newCardsDrawn:true};
  }
  // Idempotent replay of a client request id, and the one-open-reading rule across all kinds.
  // One open reading per lane: Standard 11 never waits on an unfinished supplemental/clarifier,
  // and vice versa. Manual readings are never randomized and never block.
  #openGate(clientRequestId,lane){
   core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w.:-]{1,100}$/.test(clientRequestId)),'Invalid clientRequestId');
-  if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r){this.#recover(r.id);return {...this.reading(r.id),existing:true}}}
+  if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r){this.#recover(r.id);return {...this.reading(r.id),existing:true,drawStatus:'existing_reading_returned',newCardsDrawn:false,reason:'same clientRequestId as an earlier request'}}}
   const open=this.db.prepare(`SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') AND ${lane==='standard'?"kind='standard'":"kind IN ('supplemental','clarifier')"} ORDER BY created_at LIMIT 1`).get();
   if(!open)return null;
   this.#recover(open.id);const v=this.reading(open.id);
   if(v.state==='interrupted')throw fail(409,'A previous draw '+open.id+' was interrupted with unknown outcome. It must be reviewed before another draw; it will never be redrawn.');
-  if(['captured','completed','archive_pending'].includes(v.state))return {...v,existing:true,note:'An earlier '+v.kind+' reading is still open. These are its verified cards; complete it (with the matching complete tool) before any new draw.'};
+  if(['captured','completed','archive_pending'].includes(v.state))return {...v,existing:true,drawStatus:'existing_reading_returned',newCardsDrawn:false,reason:'unfinished_reading_blocks_new_draw',
+   note:'NO NEW CARDS WERE DRAWN. This is the earlier unfinished '+v.kind+' reading '+v.id+' with its original cards. Complete it with complete_reading using completionSchema; then request the new draw again.'};
   throw fail(503,'Reading '+open.id+' is '+v.state+' and the private archive could not be reached to finish it. Retry shortly; no new cards will be drawn until it is resolved.');
  }
  #drawSupplementary(kind,request,clientRequestId,{spreads,parentId}){
@@ -347,7 +377,7 @@ export class ReadingService{
   this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'registered',JSON.stringify(reg),kind);
   this.event(id,'registered');
   this.#reserve(id);this.#execute(id);
-  return this.reading(id);
+  return {...this.reading(id),drawStatus:'new_draw',newCardsDrawn:true};
  }
  // Re-derive the deck plan from the archive immediately before randomization and require that it
  // still matches the registration (catalog, approval, parent and earlier clarifiers unchanged).
@@ -386,14 +416,14 @@ export class ReadingService{
   return {registry:{requests:{}},parent:{path:rows[0].archive_path,raw:this.repo.read(rows[0].archive_path)},priors};
  }
  #parentArchive(reg){const raw=this.repo.read(reg.parentPath);core.require(raw&&core.blob(raw)===reg.parentBlob,'Parent archive changed');return JSON.parse(raw)}
- #approveSupplemental({spread,title,positions,proposalMessage,approvalMessage,supersedes}){
+ #approveSupplemental({spread,title,positions,proposalMessage,approvalMessage,supersedes,assumption,proposalId}){
   core.require(typeof spread==='string'&&/^[A-Za-z0-9_-]{2,60}$/.test(spread),'Spread id required (letters, digits, - or _)');
   core.require([proposalMessage,approvalMessage].every(x=>typeof x==='string'&&x.trim()),'The exact proposal shown to the user and the user\'s exact approval message are required');
   const approvedAt=core.pacificNow(this.now());
   const {commit,result}=this.repo.transact(repo=>{
    const catalog=JSON.parse(repo.read(sup.CATALOG)),q=sup.orderedQuestions(positions),recovered=catalog.spreads.find(d=>d.spread===spread)?.recovered;
    if(supersedes!==undefined)core.require(typeof supersedes==='string'&&supersedes!==spread,'supersedes must name the earlier version');
-   let next;try{next=cat.approve(catalog,{spread,title,positions:q,proposalMessage,approvalMessage,approvedAt,supersedes,catalogPath:sup.CATALOG})}catch(err){throw fail(400,err.message)}
+   let next;try{next=cat.approve(catalog,{spread,title,positions:q,proposalMessage,approvalMessage,approvedAt,supersedes,assumption,proposalId,catalogPath:sup.CATALOG})}catch(err){throw fail(400,err.message)}
    return {files:{[sup.CATALOG]:pretty(next)},message:(recovered?'Record user confirmation of archived questions for ':supersedes?'Record new version '+spread+' (supersedes '+supersedes+') with explicit user approval: ':'Record explicit user approval of exact questions for ')+spread,result:{spread,cardCount:q.length,approvedAt,...(supersedes?{supersedes}:{})}};
   });
   return {...result,state:'approved',catalogCommit:commit,note:'Approved exactly as shown. It can now be drawn with draw_supplemental.'};
@@ -474,6 +504,7 @@ export class ReadingService{
   const s=this.row(id);
   core.require(['captured','completed','archive_pending','archived'].includes(s.state),'Reading '+id+' is '+s.state+' and cannot be completed');
   const reg=JSON.parse(s.registration),receipt=JSON.parse(s.receipt),standard=s.kind==='standard';
+  try{body=interp.normalize(interp.schemaFor(s.kind,reg),body)}catch(err){throw fail(err.status??400,err.message)}
   const sub=s.kind==='manual'?this.#manualSubmission(reg,body):standard?core.submission(reg,receipt,this.overviews,body):this.#supplementarySubmission(id,reg,receipt,body);
   if(s.submission){
    if(!isDeepStrictEqual(JSON.parse(s.submission),sub))throw fail(409,'This reading was already completed with different interpretations; originals are immutable');

@@ -109,7 +109,7 @@ export function find(catalog,query,date){
 }
 
 // Approval / confirmation / new version. A changed definition always needs a new spread id.
-export function approve(catalog,{spread,title,positions,proposalMessage,approvalMessage,approvedAt,supersedes,catalogPath}){
+export function approve(catalog,{spread,title,positions,proposalMessage,approvalMessage,approvedAt,supersedes,assumption,proposalId,catalogPath}){
  const q=orderedQuestions(positions),old=catalog.spreads.find(d=>d.spread===spread);
  let link={};
  if(supersedes){
@@ -119,10 +119,10 @@ export function approve(catalog,{spread,title,positions,proposalMessage,approval
   link={family:familyOf(prev),supersedes,previousVersionSource:{spread:prev.spread,cardCount:prev.cardCount}};
  }
  require(!old?.template,'Templates are fixed; create a new version instead');
- const proposal={...(old?structuredClone(old):{}),spread,cardCount:q.length,positions:q,...(title?{title}:{}),...link,
+ const proposal={...(old?structuredClone(old):{}),spread,cardCount:q.length,positions:q,...(title?{title}:{}),...(assumption?{assumption}:{}),...link,
   source:old?.source??{path:catalogPath,kind:'explicit_user_approved_new_definition',date:approvedAt.slice(0,10),request:proposalMessage.slice(0,500)}};
  delete proposal.questionApproval;delete proposal.questionApprovalEvidence;
- return applyApprovedDefinition(catalog,{proposal,approval:{kind:'explicit_user_question_approval',spread,positions:q,proposalMessage,approvalMessage,approvedAt}});
+ return applyApprovedDefinition(catalog,{proposal,approval:{kind:'explicit_user_question_approval',spread,positions:q,proposalMessage,approvalMessage,approvedAt,...(proposalId?{proposalId,proposalRecordedByService:true}:{})}});
 }
 
 // COMM28-style label heatmap: one row per date, receptiveness and initiation side by side.

@@ -46,6 +46,8 @@ export function createApp(service,{token,publicUrl,mcpSecret}){
    if(req.method==='POST'&&path==='/v3/manual')return send(200,await service.recordManual(body));
    if(req.method==='POST'&&path==='/v3/supplemental')return send(200,await service.drawSupplemental({request:body.request,spreads:body.spreads,clientRequestId:body.clientRequestId}));
    if(req.method==='POST'&&path==='/v3/clarifier')return send(200,await service.drawClarifier({request:body.request,parentId:body.parentId,clientRequestId:body.clientRequestId}));
+   if(req.method==='POST'&&path==='/v3/supplemental/propose')return send(200,await service.proposeSupplemental(body));
+   if(req.method==='GET'&&path==='/v3/open')return send(200,await service.openReadings());
    if(req.method==='POST'&&path==='/v3/supplemental/approve')return send(200,await service.approveSupplemental(body));
    if(req.method==='GET'&&path==='/v3/supplemental')return send(200,service.findSupplemental(url.searchParams.get('query')??''));
    if(req.method==='GET'&&path==='/v3/tracking')return send(200,service.tracking({days:Number(url.searchParams.get('days')||7)}));
