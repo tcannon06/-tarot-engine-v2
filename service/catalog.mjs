@@ -11,6 +11,8 @@ const norm=s=>String(s).toLowerCase().replace(/[’']/g,'').replace(/[^a-z0-9]+/
 const stripVersion=s=>s.replace(/-(custom-)?v\d+$|-archived-[a-z]$|-template-v\d+$|-\d{8}$/,'');
 export function addDays(date,n){const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
 export const familyOf=d=>d.family??stripVersion(d.spread);
+// Short code (e.g. FR04 for FR04-custom, SIL03 for SIL03-meeting-custom-v1, ACC06 for ACC06-reconstructed).
+export const codeOf=s=>(/^[A-Za-z]+\d+/.exec(String(s))?.[0]??String(s)).toUpperCase();
 
 export function bundleOf(catalog,id){
  const q=norm(id);return (catalog.bundles??[]).find(b=>norm(b.bundle)===q||norm(b.version)===q||b.aliases.some(a=>norm(a)===q))??null;
@@ -31,6 +33,18 @@ export function positionsFor(d,date){
  if(!d.template)return questions(d.positions);
  require(/^\d{4}-\d{2}-\d{2}$/.test(date??''),'Reading date required for a dated template');
  return d.template.dayOffsets.map((o,i)=>({position:i+1,question:d.template.format.replace('{date}',addDays(date,o)).replace('{question}',d.template.baseQuestion)}));
+}
+
+// Why a definition is (or is not) drawable, from the evidence it carries.
+export function approvalBasis(catalog,d){
+ const st=status(catalog,d);
+ if(d.template)return st==='resolved'?'template_with_user_decision':'template_unapproved';
+ if(d.questionApprovalEvidence?.kind==='explicit_user_question_approval')return 'explicit_user_question_approval';
+ if(d.recovered)return st==='resolved'?'historical_recovered_exact':'historical_recovered_unconfirmed';
+ if(st==='resolved')return 'legacy_baseline_definition';
+ if(d.dateSpecific&&st==='source_resolution_required')return 'date_specific_historical';
+ if(d.questionApproval==='pending_explicit_user_approval'||d.questionApproval==='not_obtained')return 'missing_explicit_approval';
+ return st;
 }
 
 // Expand requested ids: a bundle id/alias becomes its members (alone, in archived order).
@@ -81,8 +95,8 @@ export function find(catalog,query,date){
  if(batch)return {state:batch.components.length?'batch':'not_a_spread',batch:{alias:batch.alias,note:batch.note,components:batch.components.map(id=>all.find(d=>d.spread===id)).filter(Boolean).map(view)},
   ...(batch.components.length?{drawWith:{spreads:batch.components}}:{})};
  const exact=all.filter(d=>norm(d.spread)===q);if(exact.length===1)return one(exact[0]);
- const fam=all.filter(d=>norm(familyOf(d))===q||norm(stripVersion(d.spread))===q);
- const current=fam.filter(d=>!all.some(y=>y.supersedes===d.spread&&familyOf(y)===familyOf(d)));
+ const fam=all.filter(d=>norm(familyOf(d))===q||norm(stripVersion(d.spread))===q||(/^[a-z]+\d+$/.test(q)&&codeOf(d.spread).toLowerCase()===q));
+ const current=fam.filter(d=>!all.some(y=>y.supersedes===d.spread));
  if(current.length===1)return one(current[0]);
  if(fam.length)return {state:'ambiguous',candidates:fam.map(view)};
  const r=resolveSupplemental(catalog,query);
