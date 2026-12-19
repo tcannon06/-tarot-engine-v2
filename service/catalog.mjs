@@ -21,7 +21,8 @@ function bundleApproved(catalog,name){const b=(catalog.bundles??[]).find(x=>x.bu
 export function status(catalog,d){
  if(!d)return 'source_resolution_required';
  if(d.template)return d.source?.kind==='established_template'&&bundleApproved(catalog,d.bundle)&&typeof d.template.baseQuestion==='string'?'resolved':'approval_required';
- if(d.recovered&&!d.questionApprovalEvidence)return 'confirmation_required';
+ // Historical definitions recovered exactly from the archive: no new approval (user decision recorded in catalog.historicalPolicy).
+ if(d.recovered&&!d.questionApprovalEvidence)return catalog.historicalPolicy?.active===true&&d.source?.kind==='recovered_from_archive'?'resolved':'confirmation_required';
  return questionApprovalStatus(d);
 }
 
@@ -52,7 +53,7 @@ export function plan({catalogRaw,ids,readingId,date}){
   require(st==='resolved',st==='confirmation_required'?`Spread ${id} was recovered from the archive. Show the user its exact questions once; after the user confirms them call approve_supplemental with those exact questions, then draw.`
    :st==='approval_required'?`Spread ${id} has new or changed questions that need your explicit approval before any draw (approve_supplemental).`:`Spread ${id} needs its source version resolved before it can be drawn.`);
   const positions=positionsFor(d,date);require(positions.length===d.cardCount,'Definition count mismatch for '+id);
-  return {spread:id,positions,definitionSource:d.source,...(d.template?{dates:{start:addDays(date,d.template.dayOffsets[0]),end:addDays(date,d.template.dayOffsets.at(-1))}}:{})};
+  return {spread:id,positions,definitionSource:d.source,...(d.spreadQuestion?{spreadQuestion:d.spreadQuestion}:{}),...(d.template?{dates:{start:addDays(date,d.template.dayOffsets[0]),end:addDays(date,d.template.dayOffsets.at(-1))}}:{})};
  });
  const expectedCards=spreads.reduce((n,s)=>n+s.positions.length,0);require(expectedCards<=500,'Batch exceeds 500 positions');
  return {catalogBlob:blob(catalogRaw),spreads,bundle,expectedCards,
@@ -64,7 +65,7 @@ export function find(catalog,query,date){
  require(typeof query==='string'&&query.trim(),'Supplemental query required');
  const q=norm(query),all=catalog.spreads;
  const view=d=>{const st=status(catalog,d),fam=familyOf(d),vers=all.filter(x=>familyOf(x)===fam);
-  return {spread:d.spread,title:d.title??null,cardCount:d.cardCount,approval:st,
+  return {spread:d.spread,title:d.title??null,cardCount:d.cardCount,approval:st,...(d.spreadQuestion?{spreadQuestion:d.spreadQuestion}:{}),...(d.recovered?{historical:true}:{}),
    positions:d.template?positionsFor(d,date):Array.isArray(d.positions)?d.positions.map(p=>({position:p.position,question:p.question})):null,
    ...(d.template?{datedFrom:date,note:'Dates are generated from the reading date when drawn.'}:{}),
    ...(d.recovered?{recoveredFrom:d.source.readingIds?.length?d.source.readingIds:d.source.files.map(f=>f.path),uses:d.source.uses}:{}),
@@ -76,6 +77,9 @@ export function find(catalog,query,date){
   return {state:st,bundle:{id:b.bundle,version:b.version,title:b.title,cardCount:members.reduce((n,d)=>n+d.cardCount,0),scoring:b.scoring??null,
    spreads:members.map(view)},drawWith:{spreads:[b.bundle]}};}
  const one=d=>{const st=status(catalog,d);return {state:st,definition:view(d)}};
+ const batch=(catalog.batchAliases??[]).find(x=>norm(x.alias)===q);
+ if(batch)return {state:batch.components.length?'batch':'not_a_spread',batch:{alias:batch.alias,note:batch.note,components:batch.components.map(id=>all.find(d=>d.spread===id)).filter(Boolean).map(view)},
+  ...(batch.components.length?{drawWith:{spreads:batch.components}}:{})};
  const exact=all.filter(d=>norm(d.spread)===q);if(exact.length===1)return one(exact[0]);
  const fam=all.filter(d=>norm(familyOf(d))===q||norm(stripVersion(d.spread))===q);
  const current=fam.filter(d=>!all.some(y=>y.supersedes===d.spread&&familyOf(y)===familyOf(d)));

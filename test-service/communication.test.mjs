@@ -16,7 +16,10 @@ test('communication history: idempotent migration, reconciliation, one-call grid
   const before=readFileSync(join(work,'data/communication-history-v1/records.jsonl'));
   execFileSync('python3',[join(HERE,'../tools/comm_history_migration.py'),work,'--write']);
   assert.ok(readFileSync(join(work,'data/communication-history-v1/records.jsonl')).equals(before),'re-running the migration changes nothing');
-  assert.equal(execFileSync('git',['-C',work,'status','--porcelain']).toString(),'','no new or changed files');
+  // The audit's scan count grows with the archive; everything else must be unchanged.
+  const strip=b=>{const a=JSON.parse(b);delete a.filesScanned;delete a.excluded;return a};   // both grow as unrelated readings are archived
+  assert.deepEqual(strip(readFileSync(join(work,'data/communication-history-v1/audit.json'))),strip(execFileSync('git',['-C',work,'show','HEAD:data/communication-history-v1/audit.json'])),'audit unchanged apart from scan count and unrelated-file list');
+  assert.deepEqual(execFileSync('git',['-C',work,'status','--porcelain']).toString().split('\n').filter(Boolean).filter(l=>!l.endsWith('audit.json')),[],'no other new or changed files');
   const audit=JSON.parse(readFileSync(join(work,'data/communication-history-v1/audit.json')));
   assert.equal(audit.discovered,audit.imported+audit.duplicates);
   const rows=before.toString().trim().split('\n').map(l=>JSON.parse(l));

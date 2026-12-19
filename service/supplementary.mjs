@@ -113,7 +113,7 @@ export function drawView(reg,receipt,parent){
  const t=receipt.trace;require(!t.failed&&t.cardCount===reg.expectedCards,'Capture is not a complete draw');
  return {id:reg.id,readingId:reg.readingId,kind:reg.mode,drawnAt:t.start,...(reg.parent?{parent:reg.parent}:{}),
   spreads:t.results.map((row,i)=>{const s=reg.spreads[i],op=parent?.completed.body.records[i];require(row.spread===s.spread,'Spread mismatch');
-   return {spread:row.spread,positions:row.cards.map(([j,card,o],k)=>{const q=s.positions[k];require(q.position===j,'Position mismatch');
+   return {spread:row.spread,...(s.spreadQuestion?{spreadQuestion:s.spreadQuestion}:{}),positions:row.cards.map(([j,card,o],k)=>{const q=s.positions[k];require(q.position===j,'Position mismatch');
     return {position:j,question:q.question,...(op?{questionOverview:op.positions[k].questionOverview??q.question,originalCard:op.positions[k].card,originalOrientation:op.positions[k].orientation==='R'?'Reversed':'Upright'}:{}),
      card,orientation:o==='R'?'Reversed':'Upright'}})}})};
 }

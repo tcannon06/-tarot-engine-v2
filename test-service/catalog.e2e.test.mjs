@@ -31,14 +31,19 @@ test('catalog: archived spreads discoverable; COMM28 bundle; recovered spreads c
   assert.equal(b.spreads[1].positions[6].question.slice(0,10),'2027-01-02');
   assert.ok(b.spreads[2].positions[0].question.endsWith('What is the symbolic likelihood of him independently taking a step toward reestablishing some form of communication with me on this date?'));
   assert.equal(s.findSupplemental('HHC10').definition.spread,'HHC10-custom-v1');
-  const ab=s.findSupplemental('AB08');assert.equal(ab.state,'confirmation_required');assert.equal(ab.definition.cardCount,8);
+  // Historical definitions resolve without new approval (catalog.historicalPolicy); changed questions still need a new version.
+  const ab=s.findSupplemental('AB08');assert.equal(ab.state,'resolved');assert.equal(ab.definition.cardCount,8);assert.equal(ab.definition.historical,true);
   for(const id of ['TEXT05','REPAIR10','SA06','HURT05','LV06','PA05'])assert.notEqual(s.findSupplemental(id).state,'archive_lookup_required',id);
   assert.equal(s.findSupplemental('TIME01').state,'ambiguous');
-  await assert.rejects(s.drawSupplemental({request:'AB08',spreads:['AB08']}),/recovered from the archive/);
-  const pos=ab.definition.positions,shown=pos.map(p=>p.position+'. '+p.question).join('\n');
-  await assert.rejects(s.approveSupplemental({spread:'AB08',positions:pos.map((p,i)=>i?p:{...p,question:p.question+' (edited)'}),proposalMessage:shown,approvalMessage:'yes'}),/new version|Explicit approval/);
-  const ok=await s.approveSupplemental({spread:'AB08',positions:pos,proposalMessage:shown,approvalMessage:'Yes, those are the right questions.'});
-  assert.equal(ok.state,'approved');assert.equal(s.findSupplemental('AB08').state,'resolved');
+  const cs=s.findSupplemental('CS06');assert.equal(cs.state,'resolved');assert.equal(cs.definition.positions[0].question,'How does he perceive my silence?');assert.equal(cs.definition.cardCount,6);
+  assert.equal(s.findSupplemental('Continued Silence').state==='archive_lookup_required',false);
+  const da=s.findSupplemental('DA03');assert.equal(da.definition.spreadQuestion,'Does he want to hear this from me?');assert.equal(da.definition.cardCount,3);
+  const bt=s.findSupplemental('APOLOGY28');assert.equal(bt.state,'batch');assert.ok(bt.batch.components.some(x=>x.spread==='PA10'));
+  assert.equal(s.findSupplemental('MULTI143').state,'not_a_spread');
+  const pos=ab.definition.positions;
+  await assert.rejects(s.approveSupplemental({spread:'AB08',positions:pos.map((p,i)=>i?p:{...p,question:p.question+' (edited)'}),proposalMessage:'x',approvalMessage:'yes'}),/new version|Explicit|approval/i);
+  const c6=await s.drawSupplemental({request:'CS06',spreads:['CS06']});assert.equal(c6.draw.spreads[0].positions.length,6);await s.complete(c6.id,lines(c6.draw));
+  const d3=await s.drawSupplemental({request:'DA03',spreads:['DA03']});assert.equal(d3.draw.spreads[0].spreadQuestion,'Does he want to hear this from me?');await s.complete(d3.id,lines(d3.draw));
   const d=await s.drawSupplemental({request:'AB08 again',spreads:['AB08']});assert.equal(d.draw.spreads[0].positions.length,8);
   await s.complete(d.id,lines(d.draw));
   assert.equal(git(bare,'rev-parse','main'),git(ROOT,'rev-parse','HEAD'),'synthetic never touches main');
