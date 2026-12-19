@@ -17,7 +17,7 @@ test('historical access acceptance tests',{skip:!ROOT&&'private archive clone no
  const s=new ReadingService({dataDir:join(dir,'data'),remote:bare}).init();
  const mcp=mcpHandler(s,'x'.repeat(40));
  const call=async(name,args)=>{let out;const res={writeHead(){},end(b){out=JSON.parse(b)}};await mcp.serve({method:'POST'},res,JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}));const r=out.result;if(r.isError)throw new Error(r.content[0].text);return r.structuredContent};
- const refsBefore=git(bare,'show-ref'),rowsBefore=s.db.prepare('SELECT count(*) n FROM v5_reading').get().n;
+ const refsBefore=git(bare,'show-ref'),mainBefore=git(bare,'rev-parse','main'),rowsBefore=s.db.prepare('SELECT count(*) n FROM v5_reading').get().n;
  const man=raw('data/reading-ledger-v2/manifest.json');
  const d17=man.segments.filter(x=>x.time.startsWith('2026-12-17'));
  try{
@@ -47,9 +47,13 @@ test('historical access acceptance tests',{skip:!ROOT&&'private archive clone no
    const traceCards=d17.reduce((n,seg)=>n+raw(raw(seg.path).archive.path).completed.body.capture.trace.cardCount,0);
    const n=d17.length;assert.equal(r.count,105*n);assert.equal(traceCards,105*n);
    assert.equal(r.records.filter(x=>x[F.eligible]).length,89*n);assert.equal(r.records.filter(x=>x[F.adjusted]).length,83*n);
-   const mc=await call('query_history',{mode:'monte_carlo',from:'2026-12-17',to:'2026-12-17',simulations:2000,seed:7});
-   const again=await call('query_history',{mode:'monte_carlo',from:'2026-12-17',to:'2026-12-17',simulations:2000,seed:7});
-   assert.deepEqual(mc.tests,again.tests);assert.equal(mc.data.cards,105*d17.length);assert.equal(mc.experiment.saved,false);
+   const Q={mode:'monte_carlo',from:'2026-12-17',to:'2026-12-17',simulations:2000,seed:7};
+   await assert.rejects(call('query_history',Q),/explicit permission\. Nothing was run/,'no new simulation without permission');
+   const mc=await call('query_history',{...Q,authorization:'Yes, run it (synthetic test)'});assert.equal(mc.reused,false);assert.match(mc.saved.path,/^analysis\/experiments\//);
+   const again=await call('query_history',Q);assert.equal(again.reused,true,'saved result reused without authorization');
+   assert.deepEqual(again.result.tests,mc.tests);assert.equal(mc.data.cards,105*d17.length);
+   const reg=JSON.parse(git(bare,'show','main:analysis/simulation-registry-v1.json'));const run=reg.runs.at(-1);
+   assert.equal(run.authorization,'Yes, run it (synthetic test)');assert.equal(run.params.seed,7);assert.equal(run.params.simulations,2000);
   });
   await t.test('6: mirrors, supplementals and clarifiers through the same framework',async()=>{
    for(const [scope,min] of [['user_mirror',15],['supplemental',1],['clarifier',1]]){
@@ -61,7 +65,7 @@ test('historical access acceptance tests',{skip:!ROOT&&'private archive clone no
   });
   await t.test('5: history queries write nothing',async()=>{
    await call('query_history',{mode:'reconciliation'});
-   assert.equal(git(bare,'show-ref'),refsBefore,'no commits or refs changed');
+   assert.deepEqual(git(bare,'log','--format=%s',mainBefore+'..main').split('\n').filter(Boolean).map(x=>x.replace(/[0-9a-f]{12}$/,'')),['Authorized monte-carlo run '],'only the one authorized experiment was saved');
    assert.equal(s.db.prepare('SELECT count(*) n FROM v5_reading').get().n,rowsBefore,'no readings created');
    assert.equal(git(join(dir,'data','archive'),'status','--porcelain'),'','archive working copy unchanged');
   });

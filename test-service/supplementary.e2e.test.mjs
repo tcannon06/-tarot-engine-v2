@@ -20,7 +20,7 @@ test('supplemental flow: approval gate, draw, open-reading rule, archive',{skip:
  const {dir,bare}=remote(),data=join(dir,'data');const s=new ReadingService({dataDir:data,remote:bare,synthetic:true}).init();
  try{
   assert.equal(s.findSupplemental('CR08-20261217').state,'resolved');
-  await assert.rejects(s.drawSupplemental({request:'IMY please',spreads:['IMY07-custom-v1']}),/explicit approval|source version/);
+  await assert.rejects(s.drawSupplemental({request:'unapproved please',spreads:['QA99-never-approved-v1']}),/Unknown supplemental spread|explicit approval/);   // IMY07 was approved by the user on 2026-12-18, so the gate is tested with an id that never was
   assert.equal(readdirSync(data).includes('receipts')?markers(data):0,0,'no draw without approval');
   const q=[{position:1,question:'Synthetic test question one?'},{position:2,question:'Synthetic test question two?'},{position:3,question:'Synthetic test question three?'}];
   await assert.rejects(s.approveSupplemental({spread:'SYNTH03-custom-v1',positions:q,proposalMessage:'',approvalMessage:'yes'}),/exact proposal/);

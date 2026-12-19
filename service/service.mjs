@@ -23,6 +23,7 @@ import * as csc from './csc.mjs';
 import {communicationHistory} from './communication.mjs';
 import {coverage} from './coverage.mjs';
 import * as interp from './interp.mjs';
+import * as exp from './experiments.mjs';
 import {createHash} from 'node:crypto';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
@@ -109,13 +110,14 @@ export class ReadingService{
   if(q.significance==='permutation'){
    const seed=q.seed===undefined?20261218:Math.floor(Number(q.seed))>>>0,max=q.simulations===undefined?100000:Math.min(100000,Math.max(1000,Math.floor(Number(q.simulations))));
    const hit=csc.cached(this.repo,{fp,kind:'permutation',seed,range});if(hit)return {...hit,reused:true};
-   return this.exclusive(()=>{const t=this.cscEngine.permutation({seed,maxSimulations:max,from:q.from,to:q.to});return {...t,reused:false,saved:csc.persist(this.repo,t,{kind:'permutation',savedAt})}});
+   try{exp.requireAuthorization(q.authorization,'CSC permutation test')}catch(e){throw fail(e.status,e.message)}
+   return this.exclusive(()=>{const t={...this.cscEngine.permutation({seed,maxSimulations:max,from:q.from,to:q.to}),authorization:q.authorization};return {...t,reused:false,saved:csc.persist(this.repo,t,{kind:'permutation',savedAt})}});
   }
   const agg=this.cscEngine.aggregate(range);
   const base={datasetFingerprint:fp,scope:'matt_primary',range,sessionsInDataset:r.sessions,sessionsInRange:agg.sessionsInRange,methodology:r.methodology,matrixVersions:r.matrixVersions,
    cached:r.cached,thisRequest:r.thisRequest,lastBuild:r.lastBuild,
    significance:'pAssumingIndependence values are PRELIMINARY (independence assumed). Validated significance: significance=permutation (spread-block, dependence-preserving, with Bonferroni and BH across groups).'};
-  if(!csc.cached(this.repo,{fp,kind:'analytic',range}))await this.exclusive(()=>csc.persist(this.repo,{...base,...agg,datasetFingerprint:fp},{kind:'analytic',savedAt}));
+  if(!range.from&&!range.to&&!csc.cached(this.repo,{fp,kind:'analytic',range}))await this.exclusive(()=>csc.persist(this.repo,{...base,...agg,datasetFingerprint:fp},{kind:'analytic',savedAt}));
   const view=q.view??'summary';
   if(view==='session'){core.require(typeof q.id==='string','id required');const v=this.cscEngine.session(q.id);if(!v)throw fail(404,'No primary Standard 11 session '+q.id);return {...base,...v}}
   if(view==='days')return {...base,days:agg.days};
@@ -269,7 +271,15 @@ export class ReadingService{
    case 'spread_history':return h.spreadHistory(q);
    case 'spread_by_date':return h.spreadByDate(q);
    case 'card_records':return h.cardRecords(q);
-   case 'monte_carlo':return h.monteCarlo(q);
+   case 'monte_carlo':{
+    // Saved result reused when method, parameters and data match; a new run needs the user's explicit permission.
+    const params={from:q.from??null,to:q.to??null,scope:q.scope??'matt_primary',spread:q.spread??null,simulations:Math.floor(Number(q.simulations??20000)),seed:Math.floor(Number(q.seed??20261217))>>>0};
+    const fingerprint=exp.datasetFingerprint(this.repo),method='history-monte-carlo-v1',key=exp.runKey({method,params,fingerprint});
+    const hit=exp.cachedRun(this.repo,key);if(hit)return hit;
+    try{exp.requireAuthorization(q.authorization,'Monte Carlo simulation')}catch(e){throw fail(e.status,e.message)}
+    const result=h.monteCarlo({...params,from:q.from,to:q.to,spread:q.spread});
+    return this.exclusive(()=>({...result,reused:false,saved:exp.saveRun(this.repo,{kind:'monte-carlo',method,params,fingerprint,key,authorization:q.authorization,result,savedAt:core.pacificNow(this.now())})}));
+   }
    case 'reconciliation':return h.reconcile();
    case 'manual_comparison':{core.require(typeof q.id==='string','id required');return h.manualComparison(q)}
    case 'csc':return this.#cscQuery(q);
