@@ -1,0 +1,5 @@
+#!/bin/bash
+# Benchmark-only git wrapper: adds a fixed delay to network commands to stand in for GitHub latency.
+REAL=$(PATH=$(echo "$PATH" | sed "s#$(dirname "$0"):##") command -v git)
+for a in "$@"; do case "$a" in fetch) sleep ${SLOW_FETCH:-0.35}; break;; ls-remote) sleep ${SLOW_LSREMOTE:-0.25}; break;; push) sleep ${SLOW_PUSH:-0.8}; break;; esac; done
+exec "$REAL" "$@"

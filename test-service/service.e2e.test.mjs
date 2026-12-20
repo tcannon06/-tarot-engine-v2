@@ -79,7 +79,7 @@ test('synthetic service end to end',{skip:!ROOT&&'private archive clone not conf
    assert.equal(Object.keys(result.scores.spreads).length,11);
    assert.ok(git(bare,'ls-tree','-r','--name-only','service-qa').includes('qa/service-v5/'+first.id+'/archive.json'));
    const again=await call(base,'POST','/v3/readings/'+first.id+'/complete',lines(first.draw));
-   assert.deepEqual(again.body,result);
+   const {timingMs:_a,...againBody}=again.body,{timingMs:_b,...firstBody}=result;assert.deepEqual(againBody,firstBody);   // timing differs per request by design
    const changed=lines(first.draw,{summary:'different summary'});
    assert.equal((await call(base,'POST','/v3/readings/'+first.id+'/complete',changed)).status,409);
    const p=await call(base,'GET','/v3/readings/'+first.id+'/presentation');

@@ -8,6 +8,7 @@ import {dirname,join} from 'node:path';
 
 export const TRANSIENT=/returned error: (5\d\d|429)|unable to access|Could not resolve host|Connection (reset|refused|timed out)|timed out|early EOF|RPC failed|hung up unexpectedly|gnutls|SSL|TLS|Temporary failure/i;
 const RETRY_DELAYS=(process.env.TAROT_GIT_RETRY_DELAYS??'1000,2000,4000,8000').split(',').filter(Boolean).map(Number);
+const FRESH_MS=Number(process.env.TAROT_FRESH_MS??120000);
 const sleep=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);
 export class ArchiveRepo{
  constructor({dir,remote,branch='main',token=null,author='tarot-service'}){
@@ -18,16 +19,16 @@ export class ArchiveRepo{
  // write; a real rejection (moved head) is not transient and returns immediately.
  git(args,{input,allowFail=false}={}){
   const auth=this.token?['-c','http.extraHeader=Authorization: Basic '+Buffer.from('x-access-token:'+this.token).toString('base64')]:[];
-  const network=['fetch','ls-remote','push'].includes(args[0]),delays=network?RETRY_DELAYS:[];
-  for(let i=0;;i++){
+  const network=['fetch','ls-remote','push'].includes(args[0]),delays=network?RETRY_DELAYS:[],t0=performance.now();
+  try{for(let i=0;;i++){
    try{return execFileSync('git',[...auth,'-c','core.hooksPath=/dev/null','-c','core.autocrlf=false','-C',this.dir,...args],{input,stdio:['pipe','pipe','pipe'],maxBuffer:256<<20}).toString()}
    catch(err){
     const m=String(err.stderr||err.message).replace(/x-access-token:[^@\s]+/g,'***'),transient=TRANSIENT.test(m);
-    if(transient&&i<delays.length){sleep(delays[i]);continue}
+    if(transient&&i<delays.length){this.timing&&(this.timing.retries++);sleep(delays[i]);continue}
     if(allowFail&&!transient)return null;
     throw Object.assign(new Error('git '+args[0]+' failed: '+m.slice(0,300)),{transient});
    }
-  }
+  }}finally{const ms=performance.now()-t0;if(this.timing){const k=network?'github':'local';this.timing[k].count++;this.timing[k].ms+=ms;if(network)this.timing.github.by[args[0]]=(this.timing.github.by[args[0]]??0)+1}}
  }
  init(){
   if(!existsSync(join(this.dir,'.git'))){
@@ -37,13 +38,24 @@ export class ArchiveRepo{
   this.git(['config','user.name',this.author]);this.git(['config','user.email','tarot-service@users.noreply.github.com']);
   this.sync();
  }
+ // Per-request timing (set by the service): GitHub round trips vs local git work.
+ startTiming(){this.timing={github:{count:0,ms:0,by:{}},local:{count:0,ms:0},retries:0}}
+ stopTiming(){const t=this.timing;this.timing=null;return t}
  sync(){
   this.git(['fetch','-q','--depth=50','origin','+refs/heads/'+this.branch+':refs/remotes/origin/'+this.branch]);
-  this.git(['checkout','-q','-B',this.branch,'refs/remotes/origin/'+this.branch]);
-  this.git(['reset','-q','--hard','refs/remotes/origin/'+this.branch]);
-  this.git(['clean','-qfd']);
-  return this.head();
+  const remote=this.git(['rev-parse','refs/remotes/origin/'+this.branch]).trim();
+  // Reset the working copy only when it may differ from the remote (another writer, or an unfinished local write).
+  if(this.dirty||this.known?.head!==remote||this.head()!==remote){
+   this.git(['checkout','-q','-B',this.branch,'refs/remotes/origin/'+this.branch]);
+   this.git(['reset','-q','--hard','refs/remotes/origin/'+this.branch]);
+   this.git(['clean','-qfd']);
+  }
+  this.dirty=false;this.known={head:remote,at:Date.now()};
+  return remote;
  }
+ // Sync unless the local head is the remote head as of a sync or our own confirmed push within maxAgeMs.
+ // Safe either way: every write is a non-force push, so a stale base is refused and retried after a sync.
+ ensureFresh(maxAgeMs){if(!this.dirty&&this.known&&Date.now()-this.known.at<=maxAgeMs&&this.head()===this.known.head)return this.known.head;return this.sync()}
  head(){return this.git(['rev-parse','HEAD']).trim()}
  path(p){return join(this.dir,p)}
  read(p){const f=this.path(p);return existsSync(f)?readFileSync(f):null}
@@ -54,16 +66,22 @@ export class ArchiveRepo{
  transact(build,{attempts=4}={}){
   let last;
   for(let i=0;i<attempts;i++){
-   const parent=this.sync(),{files,message,result}=build(this);
+   const parent=i===0?this.ensureFresh(FRESH_MS):this.sync(),{files,message,result}=build(this);
    if(!files||!Object.keys(files).length)return {commit:parent,result,changed:false};
+   this.dirty=true;
    for(const [p,data] of Object.entries(files)){const f=this.path(p);mkdirSync(dirname(f),{recursive:true});writeFileSync(f,data)}
    this.git(['add','--',...Object.keys(files)]);
-   if(this.git(['diff','--cached','--quiet'],{allowFail:true})!==null)return {commit:parent,result,changed:false};
+   if(this.git(['diff','--cached','--quiet'],{allowFail:true})!==null){this.dirty=false;return {commit:parent,result,changed:false}}
    this.git(['commit','-q','-m',message]);
    const commit=this.head();
-   if(this.git(['push','-q','origin','HEAD:refs/heads/'+this.branch],{allowFail:true})===null){last=new Error('Archive head moved or push refused');continue}
-   if(this.remoteHead()!==commit)throw new Error('Archive readback mismatch after push');
+   const pushed=this.git(['push','--porcelain','origin','HEAD:refs/heads/'+this.branch],{allowFail:true});
+   if(pushed===null){this.known=null;last=new Error('Archive head moved or push refused');continue}
+   // The server's own reply confirms the branch now points at this commit (same round trip as the push).
+   const line=pushed.split('\n').find(l=>l.includes('\tHEAD:refs/heads/'+this.branch+'\t')||l.includes('\trefs/heads/'+this.branch+':refs/heads/'+this.branch+'\t'));
+   const m=line&&/^([ *])\t[^\t]+\t[0-9a-f]+\.\.([0-9a-f]+)/.exec(line);
+   if(!(m&&commit.startsWith(m[2])||line&&/^\*\t/.test(line)&&/\[new branch\]/.test(line)))if(this.remoteHead()!==commit)throw new Error('Archive readback mismatch after push');
    for(const [p,data] of Object.entries(files))if(!Buffer.from(this.git(['show',commit+':'+p]),'utf8').equals(Buffer.from(data)))throw new Error('Archive file readback mismatch: '+p);
+   this.dirty=false;this.known={head:commit,at:Date.now()};
    return {commit,result,changed:true};
   }
   throw last??new Error('Archive transaction failed');

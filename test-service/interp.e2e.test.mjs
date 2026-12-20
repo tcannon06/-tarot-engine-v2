@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {lines} from './text.mjs';
 import {ReadingService} from '../service/service.mjs';
+const noTiming=({timingMs,...x})=>x;   // timing differs per request by design
 const ROOT=process.env.TAROT_LOG_ROOT,git=(d,...a)=>execFileSync('git',['-C',d,...a]).toString().trim();
 const F3=['shortMeaning','interpretation','alternatives'];
 // Named-field form of the synthetic text, optionally adding combinedInterpretation.
@@ -34,7 +35,7 @@ test('completion workflow: schemas, all-at-once validation, idempotency, recover
   assert.equal(s.reading(d.id).state,'captured','rejection changes nothing');assert.deepEqual(s.reading(d.id).draw,d.draw);
   assert.equal((await s.openReadings()).open.length,1);
   const c=await s.complete(d.id,good);assert.equal(c.state,'archived');
-  assert.deepEqual(await s.complete(d.id,good),c,'retry is idempotent');assert.deepEqual(await s.complete(d.id,lines(d.draw)),c,'positional arrays are the same submission');
+  assert.deepEqual(noTiming(await s.complete(d.id,good)),noTiming(c),'retry is idempotent');assert.deepEqual(noTiming(await s.complete(d.id,lines(d.draw))),noTiming(c),'positional arrays are the same submission');
   // Standard 11 clarifier: three fields; a fourth is reported for every position at once
   const cl=await s.drawClarifier({request:'clarify',parentId:d.id});
   assert.equal(cl.completionSchema.readingType,'standard_clarifier');assert.equal(cl.completionSchema.totalPositions,105);
@@ -68,6 +69,15 @@ test('completion workflow: schemas, all-at-once validation, idempotency, recover
   yb.spreads[0].positions[0].determination='maybe';assert.match((await s.complete(yn.id,yb).catch(e=>e)).message,/yes, no or inconclusive/);
   yb.spreads[0].positions[0].determination='Inconclusive';const yr=await s.complete(yn.id,yb);assert.equal(yr.state,'archived');assert.equal(yr.scores,null);
   const ya=JSON.parse(git(bare,'show',`service-qa:qa/service-v5/${yn.id}/archive.json`));assert.equal(ya.determination,'inconclusive');assert.equal(ya.readingType,'yes_no');assert.equal(ya.spreads[0].positions[0].question,'Synthetic test question?');
+  // Same question, new request ids: each runs its own protected draw; a retried id never draws again.
+  const rdir=join(dir,'data','receipts'),count=()=>execFileSync('ls',[rdir]).toString().split('\n').filter(f=>f.endsWith('.receipt.json')).length;
+  const n0=count(),y1=await s.drawYesNo({request:'same question',question:'Synthetic repeated question?',clientRequestId:'rep-1'});await s.complete(y1.id,{...named(y1.draw),spreads:named(y1.draw).spreads.map(x=>({...x,positions:x.positions.map(p=>({...p,determination:'yes'}))}))});
+  const y2=await s.drawYesNo({request:'same question',question:'Synthetic repeated question?',clientRequestId:'rep-2'});
+  assert.notEqual(y1.id,y2.id);assert.equal(count(),n0+2,'two independent captures');assert.ok(y1.timingMs.stages.randomize>=0&&y2.timingMs.stages.randomize>=0,'both ran the draw');
+  assert.equal(y2.drawStatus,'new_draw');
+  const retry=await s.drawYesNo({request:'same question',question:'Synthetic repeated question?',clientRequestId:'rep-2'});
+  assert.equal(retry.id,y2.id);assert.equal(retry.newCardsDrawn,false);assert.deepEqual(retry.draw,y2.draw);assert.equal(count(),n0+2,'retry did not draw');assert.equal(retry.timingMs?.stages?.randomize,undefined);
+  for(const t of [y1.timingMs,y2.timingMs])assert.ok(t.totalServer>=0&&t.github.requests>=0&&/server only/.test(t.note));
   const h=await s.history({mode:'yes_no'});
   assert.deepEqual(h.readings.filter(r=>r.id.startsWith('YN01-5fa3')||r.id.startsWith('YN01-a884')).map(r=>[r.card,r.determination]),[['Two of Cups',null],['Ace of Swords','yes']],'historical values as recorded; no inferred determination');
  }finally{rmSync(dir,{recursive:true,force:true})}

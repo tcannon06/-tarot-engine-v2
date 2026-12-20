@@ -26,7 +26,7 @@ test('historical supplemental and clarifier readings replay',{skip:!root&&'priva
    // Catalog as registered (its blob is pinned in the registration).
    const catalogRaw=Buffer.from(execFileSync('git',['-C',root,'log','--format=%H','-n','400','--',CATALOG]).toString().split('\n').filter(Boolean).map(c=>execFileSync('git',['-C',root,'show',c+':'+CATALOG])).find(b=>blob(b)===reg.catalogBlob)??Buffer.alloc(0));
    if(catalogRaw.length){
-    const p=reg.bundle?cat.plan({catalogRaw,ids:[reg.bundle.id],readingId:reg.readingId,date:reg.registeredAt.slice(0,10)})
+    const yn=reg.spreads[0]?.yesNo,p=yn?cat.plan({catalogRaw,ids:[reg.spreads[0].spread],readingId:reg.readingId,date:reg.registeredAt.slice(0,10),question:reg.spreads[0].positions[0].question}):reg.bundle?cat.plan({catalogRaw,ids:[reg.bundle.id],readingId:reg.readingId,date:reg.registeredAt.slice(0,10)})
      :planSupplemental({catalogRaw,spreadIds:reg.spreads.map(s=>s.spread),readingId:reg.readingId,approvalCheck:false});  // historical registrations predate the approval gate
     assert.deepEqual(p.spreads,reg.spreads,id+' registered spreads');
     p.plan.forEach((s,i)=>{assert.equal(t.results[i].deckSession,s.deckSession);assert.equal(t.results[i].remainingBefore,s.remaining.length);assert.ok(t.results[i].cards.every(c=>s.remaining.includes(c[1])))});
@@ -53,6 +53,7 @@ test('historical supplemental and clarifier readings replay',{skip:!root&&'priva
   const proof=Object.fromEntries(Object.entries(arch.verification).filter(([k])=>!['externalProtectedVerification','originalArchiveBlob'].includes(k)));
   const parentFile=reg.parent?{content:repo.read(reg.parentPath).toString(),sha:reg.parentBlob}:null;
   const rebuilt=assembleSupplementary({verified:{reg,receipt,proof},interpretations,parentFile});
+  if(reg.spreads[0]?.yesNo){const a=arch.spreads[0].positions[0];assert.ok(['yes','no','inconclusive'].includes(a.determination),id+' determination');rebuilt.readingType='yes_no';rebuilt.spreads[0].positions[0].determination=a.determination;rebuilt.determination=a.determination}
   if(reg.bundle){rebuilt.spreads.forEach((s,i)=>s.positions.forEach((x,j)=>{const a=arch.spreads[i].positions[j];assert.ok(Number.isInteger(a.labelScore)&&a.label===reg.bundle.scoring.scale[String(a.labelScore)],id+' label');x.labelScore=a.labelScore;x.label=a.label}))}
   if(entry.transport==='service-supplementary-v5'){rebuilt.verification.externalProtectedVerification=false;rebuilt.verification.serviceVerified=true;rebuilt.source='Service capture (pinned supplementary selection) and complete original interpretation'}
   for(const k of ['schema','id','transportId','timestamp','drawType','registration','receipt','verification','spreads','summary'])assert.ok(isDeepStrictEqual(rebuilt[k],arch[k]),id+' '+k);

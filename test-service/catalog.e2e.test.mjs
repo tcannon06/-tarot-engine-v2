@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {lines} from './text.mjs';
 import {ReadingService} from '../service/service.mjs';
 
+const noTiming=({timingMs,...x})=>x;   // timing differs per request by design
 const ROOT=process.env.TAROT_LOG_ROOT,HERE=dirname(fileURLToPath(import.meta.url));
 const git=(dir,...a)=>execFileSync('git',['-C',dir,...a]).toString().trim();
 function remote(){const dir=mkdtempSync(join(tmpdir(),'tarot-cat-')),bare=join(dir,'origin.git');execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);git(bare,'branch','service-qa','main');return {dir,bare}}
@@ -72,7 +73,7 @@ test('COMM28: one 28-card request, four independent decks, labels, daily/weekly 
   assert.ok(git(bare,'ls-tree','-r','--name-only','service-qa','qa/service-v5/'+d.id).includes('heatmap.json'));
   const a=JSON.parse(git(bare,'show',`service-qa:qa/service-v5/${d.id}/archive.json`));
   assert.equal(a.spreads[0].positions[0].label,{'-2':'Very low','-1':'Low','0':'Mixed','1':'Favorable','2':'High'}[String(L[0][0])]);
-  assert.deepEqual(await s.complete(d.id,withLabels(d.draw,lines(d.draw))),c,'idempotent');
+  assert.deepEqual(noTiming(await s.complete(d.id,withLabels(d.draw,lines(d.draw)))),noTiming(c),'idempotent');
 
   // Clarifier of the supplemental reading, by its SUP reading id.
   const cl=await s.drawClarifier({request:'clarify the two week spread',parentId:d.draw.readingId});

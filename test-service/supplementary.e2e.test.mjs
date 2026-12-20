@@ -10,6 +10,7 @@ import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ReadingService} from '../service/service.mjs';
 
+const noTiming=({timingMs,...x})=>x;   // timing differs per request by design
 const ROOT=process.env.TAROT_LOG_ROOT,HERE=dirname(fileURLToPath(import.meta.url));
 const git=(dir,...a)=>execFileSync('git',['-C',dir,...a]).toString().trim();
 function remote(){const dir=mkdtempSync(join(tmpdir(),'tarot-sup-')),bare=join(dir,'origin.git');execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);git(bare,'branch','service-qa','main');return {dir,bare}}
@@ -36,7 +37,7 @@ test('supplemental flow: approval gate, draw, open-reading rule, archive',{skip:
   const c=await s.complete(d.id,lines(d.draw));
   assert.equal(c.state,'archived');assert.equal(c.scores,null);
   assert.ok(git(bare,'ls-tree','-r','--name-only','service-qa','qa/service-v5/'+d.id).includes('archive.json'));
-  assert.deepEqual(await s.complete(d.id,lines(d.draw)),c,'idempotent');
+  assert.deepEqual(noTiming(await s.complete(d.id,lines(d.draw))),noTiming(c),'idempotent');
   assert.match(s.presentation(d.id).markdown,/CR08-20261217/);
   assert.equal(markers(data),2);   // the supplemental and the Standard 11 drawn while it was open
   assert.equal(git(bare,'rev-parse','main'),git(ROOT,'rev-parse','HEAD'),'synthetic never touches main');

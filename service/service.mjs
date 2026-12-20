@@ -91,8 +91,20 @@ export class ReadingService{
   const r=typeof clientRequestId==='string'?this.db.prepare('SELECT id,state,registration FROM v5_reading WHERE client_request_id=?').get(clientRequestId):null;
   return r?{id:r.id,readingId:JSON.parse(r.registration)?.readingId??null,state:r.state}:null;
  }
- draw({request,clientRequestId}){return this.exclusive(()=>this.#draw(request,clientRequestId))}
- async complete(id,body){const out=await this.exclusive(()=>this.#complete(id,body));
+ // Server-side timing for one request (monotonic clock). Excludes MCP transport and assistant time.
+ #measure(work){
+  const t0=performance.now();this.repo.startTiming();this.stages={};
+  const done=out=>{const g=this.repo.stopTiming(),r=x=>Math.round(x);
+   if(out&&typeof out==='object')out.timingMs={totalServer:r(performance.now()-t0),stages:Object.fromEntries(Object.entries(this.stages).map(([k,v])=>[k,r(v)])),
+    github:{requests:g.github.count,ms:r(g.github.ms),byCommand:g.github.by},localGit:{commands:g.local.count,ms:r(g.local.ms)},retries:g.retries,
+    note:'Measured on the server only; does not include connection, MCP transport or assistant processing time.'};
+   this.stages=null;return out};
+  try{const out=work();return out instanceof Promise?out.then(done,e=>{this.repo.timing&&this.repo.stopTiming();this.stages=null;throw e}):done(out)}
+  catch(e){this.repo.timing&&this.repo.stopTiming();this.stages=null;throw e}
+ }
+ #st(name,fn){const t=performance.now();try{return fn()}finally{if(this.stages)this.stages[name]=(this.stages[name]??0)+performance.now()-t}}
+ draw({request,clientRequestId}){return this.exclusive(()=>this.#measure(()=>this.#draw(request,clientRequestId)))}
+ async complete(id,body){const out=await this.exclusive(()=>this.#measure(()=>this.#complete(id,body)));
   // Primary Standard 11: add this session's cross-spread convergence (deterministic for the session; never blocks completion).
   if(out?.state==='archived'&&!this.synthetic&&out.kind!=='supplemental'&&out.kind!=='clarifier'&&!out.heatmap){try{const r=await this.#csc();out.convergence=this.cscEngine.session(id)}catch{}}
   return out}
@@ -125,9 +137,9 @@ export class ReadingService{
   if(view==='groups')return {...base,groups:agg.groups};
   return {...base,totals:agg.totals,excludedSpreadVersions:r.excludedSpreadVersions};
  }
- drawSupplemental({request,spreads,clientRequestId,question}){return this.exclusive(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads,question}))}
+ drawSupplemental({request,spreads,clientRequestId,question}){return this.exclusive(()=>this.#measure(()=>this.#drawSupplementary('supplemental',request,clientRequestId,{spreads,question})))}
  drawYesNo({request,question,clientRequestId}){return this.drawSupplemental({request,question,clientRequestId,spreads:['YN01']})}
- drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId}))}
+ drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#measure(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId})))}
  // Unfinished readings with their original cards and the exact completion schema (no state change).
  openReadings(){
   const rows=this.db.prepare("SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') ORDER BY created_at").all();
@@ -370,7 +382,7 @@ export class ReadingService{
  #drawSupplementary(kind,request,clientRequestId,{spreads,parentId,question}){
   core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
   const gate=this.#openGate(clientRequestId,'extra');if(gate)return gate;
-  this.repo.sync();
+  this.#st('initialSync',()=>this.repo.ensureFresh(30000));
   const id='D2-'+randomUUID().replaceAll('-',''),registeredAt=core.pacificNow(this.now()),date=registeredAt.slice(0,10);
   let planned,readingId;
   if(kind==='supplemental'){
@@ -389,13 +401,13 @@ export class ReadingService{
    :{...sup.registration({id,readingId,mode:kind,request,registeredAt,planned,parentId}),...(planned.bundle?{bundle:planned.bundle}:{})};
   this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'registered',JSON.stringify(reg),kind);
   this.event(id,'registered');
-  this.#reserve(id);this.#execute(id);
+  this.#st('reserveCommit',()=>this.#reserve(id));this.#execute(id);
   return {...this.reading(id),drawStatus:'new_draw',newCardsDrawn:true};
  }
  // Re-derive the deck plan from the archive immediately before randomization and require that it
  // still matches the registration (catalog, approval, parent and earlier clarifiers unchanged).
  #plan(id,reg){
-  this.repo.sync();
+  this.repo.ensureFresh(60000);   // the reservation was pushed moments ago; a moved remote would have refused it
   if(reg.mode==='supplemental'){
    const catalogRaw=this.repo.read(sup.CATALOG),p=cat.plan({catalogRaw,ids:reg.bundle?[reg.bundle.id]:reg.spreads.map(s=>s.spread),readingId:reg.readingId,date:reg.registeredAt.slice(0,10),question:reg.spreads[0]?.yesNo?reg.spreads[0].positions[0].question:undefined});
    if(p.catalogBlob!==reg.catalogBlob||!isDeepStrictEqual(p.spreads,reg.spreads))throw fail(409,'The supplemental definitions changed after registration; no cards were drawn');
@@ -469,14 +481,14 @@ export class ReadingService{
   if(!existsSync(file)){
    if(existsSync(marker)){this.set(id,{state:'interrupted',error:'Draw started but no receipt was saved; outcome unknown. Never redrawn.'});this.event(id,'interrupted');throw fail(409,'Draw '+id+' was interrupted with unknown outcome; it will not be redrawn')}
    const meta={registrationBlob:core.blob(pretty(reg)),reservationBlob:core.blob(this.repo.read(this.prefix(id)+'reservation.json')??Buffer.alloc(0)),host:'service'};
-   const standard=r.kind==='standard',input=standard?meta:{registration:reg,plan:this.#plan(id,reg),meta};
-   try{execFileSync(this.python,[join(HERE,standard?'draw.py':'draw_supplementary.py'),'--id',id,'--mode',this.synthetic?'synthetic':'primary','--dir',this.receipts],{input:JSON.stringify(input),stdio:['pipe','pipe','pipe'],maxBuffer:64<<20})}
+   const standard=r.kind==='standard',input=standard?meta:{registration:reg,plan:this.#st('planVerify',()=>this.#plan(id,reg)),meta};
+   try{this.#st('randomize',()=>execFileSync(this.python,[join(HERE,standard?'draw.py':'draw_supplementary.py'),'--id',id,'--mode',this.synthetic?'synthetic':'primary','--dir',this.receipts],{input:JSON.stringify(input),stdio:['pipe','pipe','pipe'],maxBuffer:64<<20}))}
    catch(err){if(!existsSync(file)){this.set(id,{state:'interrupted',error:'Draw process failed: '+String(err.stderr||err.message).slice(0,200)});this.event(id,'interrupted');throw fail(500,'Draw process failed for '+id+'; it will not be redrawn')}}
   }
   const raw=readFileSync(file),receipt=JSON.parse(raw);
   this.crashPoint('after_draw');
   this.set(id,{receipt:raw.toString('utf8')});this.event(id,'drawn');
-  this.#commitReceipt(id,raw,receipt);
+  this.#st('captureCommit',()=>this.#commitReceipt(id,raw,receipt));
  }
  #commitReceipt(id,raw,receipt){
   const reg=JSON.parse(this.row(id).registration),path=this.prefix(id)+'receipt.json';
@@ -517,7 +529,7 @@ export class ReadingService{
   const s=this.row(id);
   core.require(['captured','completed','archive_pending','archived'].includes(s.state),'Reading '+id+' is '+s.state+' and cannot be completed');
   const reg=JSON.parse(s.registration),receipt=JSON.parse(s.receipt),standard=s.kind==='standard';
-  try{body=interp.normalize(interp.schemaFor(s.kind,reg),body)}catch(err){throw fail(err.status??400,err.message)}
+  try{body=this.#st('validation',()=>interp.normalize(interp.schemaFor(s.kind,reg),body))}catch(err){throw fail(err.status??400,err.message)}
   const sub=s.kind==='manual'?this.#manualSubmission(reg,body):standard?core.submission(reg,receipt,this.overviews,body):this.#supplementarySubmission(id,reg,receipt,body);
   if(s.submission){
    if(!isDeepStrictEqual(JSON.parse(s.submission),sub))throw fail(409,'This reading was already completed with different interpretations; originals are immutable');
@@ -598,7 +610,7 @@ export class ReadingService{
  }
  #archive(id){
   if(this.kindOf(id)==='manual')return this.#archiveManual(id);
-  if(this.kindOf(id)!=='standard')return this.#archiveSupplementary(id);
+  if(this.kindOf(id)!=='standard')return this.#st('archiveCommit',()=>this.#archiveSupplementary(id));
   const r=this.row(id),reg=JSON.parse(r.registration),receipt=JSON.parse(r.receipt),sub=JSON.parse(r.submission),raw=Buffer.from(r.receipt);
   const verification={status:'service_verified',id,authorizationKey:reg.authorizationKey,transport:core.TRANSPORT,receiptPath:this.prefix(id)+'receipt.json',
    receiptBlob:core.blob(raw),receiptCommit:r.receipt_commit,reservationCommit:r.reservation_commit,runnerBlob:core.PINS.runner,serviceBlobs:this.serviceBlobs};
