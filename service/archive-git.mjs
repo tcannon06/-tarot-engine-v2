@@ -36,6 +36,8 @@ export class ArchiveRepo{
    this.git(['init','-q']);this.git(['remote','add','origin',this.remote]);
   }
   this.git(['config','user.name',this.author]);this.git(['config','user.email','tarot-service@users.noreply.github.com']);
+  // Bounded git memory (Render Starter has 512 MB): small pack windows and caches, one thread.
+  for(const [k,v] of [['pack.threads','1'],['pack.windowMemory','32m'],['pack.deltaCacheSize','16m'],['core.packedGitLimit','64m'],['core.packedGitWindowSize','16m'],['core.deltaBaseCacheLimit','16m'],['core.bigFileThreshold','16m'],['gc.auto','0']])this.git(['config',k,v]);
   this.sync();
  }
  // Per-request timing (set by the service): GitHub round trips vs local git work.

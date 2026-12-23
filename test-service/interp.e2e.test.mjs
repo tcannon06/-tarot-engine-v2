@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {lines} from './text.mjs';
 import {ReadingService} from '../service/service.mjs';
 const noTiming=({timingMs,...x})=>x;   // timing differs per request by design
-const ROOT=process.env.TAROT_LOG_ROOT,git=(d,...a)=>execFileSync('git',['-C',d,...a]).toString().trim();
+const ROOT=process.env.TAROT_LOG_ROOT,git=(d,...a)=>execFileSync('git',['-C',d,...a],{maxBuffer:1<<28}).toString().trim();
 const F3=['shortMeaning','interpretation','alternatives'];
 // Named-field form of the synthetic text, optionally adding combinedInterpretation.
 const named=(draw,withCombined=false)=>{const b=lines(draw);return {...b,spreads:b.spreads.map((s,i)=>({spread:s.spread,summary:s.summary,positions:s.lines.map((l,j)=>({position:j+1,...Object.fromEntries(F3.map((f,k)=>[f,l[k]])),

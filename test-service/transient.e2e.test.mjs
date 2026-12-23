@@ -12,7 +12,7 @@ import {lines} from './text.mjs';
 const ROOT=process.env.TAROT_LOG_ROOT,HERE=dirname(fileURLToPath(import.meta.url));
 process.env.TAROT_GIT_RETRY_DELAYS='5,5,5';process.env.PATH=join(HERE,'flaky')+':'+process.env.PATH;
 const {ReadingService}=await import('../service/service.mjs'),{mcpHandler}=await import('../service/mcp.mjs');
-const git=(dir,...a)=>execFileSync('git',['-C',dir,...a]).toString().trim();
+const git=(dir,...a)=>execFileSync('git',['-C',dir,...a],{maxBuffer:1<<28}).toString().trim();
 async function call(h,name,args){let out;await h.serve({method:'POST'},{writeHead(){},end(b){out=b}},JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}));return JSON.parse(out).result}
 
 test('transient 503s: retried, then reported as retryable with the captured reading; no redraw',{skip:!ROOT&&'private archive clone not configured',timeout:180000},async()=>{

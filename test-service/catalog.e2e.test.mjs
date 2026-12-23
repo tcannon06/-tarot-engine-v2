@@ -12,7 +12,7 @@ import {ReadingService} from '../service/service.mjs';
 
 const noTiming=({timingMs,...x})=>x;   // timing differs per request by design
 const ROOT=process.env.TAROT_LOG_ROOT,HERE=dirname(fileURLToPath(import.meta.url));
-const git=(dir,...a)=>execFileSync('git',['-C',dir,...a]).toString().trim();
+const git=(dir,...a)=>execFileSync('git',['-C',dir,...a],{maxBuffer:1<<28}).toString().trim();
 function remote(){const dir=mkdtempSync(join(tmpdir(),'tarot-cat-')),bare=join(dir,'origin.git');execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);git(bare,'branch','service-qa','main');return {dir,bare}}
 const NOW=()=>new Date('2026-12-20T18:30:00Z');   // 10:30 Pacific, Dec 20
 const labelsFor=draw=>draw.spreads.map(s=>s.positions.map((p,i)=>((i+s.spread.length)%5)-2));

@@ -13,7 +13,7 @@ import {fileURLToPath} from 'node:url';
 
 const ROOT=process.env.TAROT_LOG_ROOT,HERE=dirname(fileURLToPath(import.meta.url)),SERVICE=join(HERE,'..','service');
 const TOKEN='t'.repeat(40);
-const git=(dir,...a)=>execFileSync('git',['-C',dir,...a]).toString().trim();
+const git=(dir,...a)=>execFileSync('git',['-C',dir,...a],{maxBuffer:1<<28}).toString().trim();
 function remote(){
  const dir=mkdtempSync(join(tmpdir(),'tarot-e2e-')),bare=join(dir,'origin.git');
  execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);

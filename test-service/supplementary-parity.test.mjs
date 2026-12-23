@@ -16,7 +16,7 @@ import {scoreClarifierDelta} from '../service/clarifier-score.mjs';
 import {blob} from '../service/core.mjs';
 
 const root=process.env.TAROT_LOG_ROOT;
-const repo={read:p=>existsSync(join(root,p))?readFileSync(join(root,p)):null,git:a=>execFileSync('git',['-C',root,...a]).toString()};
+const repo={read:p=>existsSync(join(root,p))?readFileSync(join(root,p)):null,git:a=>execFileSync('git',['-C',root,...a],{maxBuffer:1<<28}).toString()};
 test('historical supplemental and clarifier readings replay',{skip:!root&&'private archive clone not configured'},()=>{
  const registry=JSON.parse(repo.read('draw-v2/request-authorizations.json'));
  const dir=join(root,'draw-v2/supplementary-captures');let n=0,clar=0,scored=0;

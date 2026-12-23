@@ -7,4 +7,5 @@ WORKDIR /app
 COPY . .
 ENV NODE_ENV=production NODE_NO_WARNINGS=1 TAROT_DATA_DIR=/var/data
 EXPOSE 8787
-CMD ["node", "service/server.mjs"]
+# Cap the JavaScript heap so memory is reclaimed sooner (measured use: ~40-100 MB heap, ~210-250 MB total).
+CMD ["node", "--max-old-space-size=256", "service/server.mjs"]

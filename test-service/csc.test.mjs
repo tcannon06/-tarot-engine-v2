@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {ReadingService} from '../service/service.mjs';
 import * as csc from '../service/csc.mjs';
 
-const ROOT=process.env.TAROT_LOG_ROOT,git=(d,...a)=>execFileSync('git',['-C',d,...a]).toString().trim();
+const ROOT=process.env.TAROT_LOG_ROOT,git=(d,...a)=>execFileSync('git',['-C',d,...a],{maxBuffer:1<<28}).toString().trim();
 test('CSC: archived engine counts, analytic expectations, caching, persistence',{skip:!ROOT&&'private archive clone not configured',timeout:300000},async()=>{
  const dir=mkdtempSync(join(tmpdir(),'tarot-csc-')),bare=join(dir,'origin.git');
  execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);git(bare,'branch','service-qa','main');
