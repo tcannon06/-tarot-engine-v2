@@ -205,6 +205,9 @@ export function mcpHandler(service,secret){
   if(req.method!=='POST')return send(405,{error:'POST required'});
   let msg;try{msg=JSON.parse(body)}catch{return send(400,{jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}})}
   if(Array.isArray(msg)){const out=(await Promise.all(msg.map(m=>handle(service,m)))).filter(Boolean);return out.length?send(200,out):send(202)}
-  const out=await handle(service,msg);return out?send(200,out):send(202);
+  // One log line per request (no content): proves whether a request reached the server, and how long it took.
+  const t0=performance.now(),out=await handle(service,msg);
+  if(process.env.TAROT_REQUEST_LOG!=='off')console.log(JSON.stringify({mcp:msg?.method,tool:msg?.params?.name,ms:Math.round(performance.now()-t0),error:out?.error?.code??(out?.result?.isError?'tool_error':undefined)}));
+  return out?send(200,out):send(202);
  }};
 }

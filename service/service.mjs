@@ -104,10 +104,12 @@ export class ReadingService{
  }
  #st(name,fn){const t=performance.now();try{return fn()}finally{if(this.stages)this.stages[name]=(this.stages[name]??0)+performance.now()-t}}
  draw({request,clientRequestId}){return this.exclusive(()=>this.#measure(()=>this.#draw(request,clientRequestId)))}
- async complete(id,body,{profile}={}){const out=await this.exclusive(()=>this.#measure(()=>this.#complete(id,body)));
+ async complete(id,body,{profile}={}){const t0=performance.now(),out=await this.exclusive(()=>this.#measure(()=>this.#complete(id,body)));
   if(profile==='presentation'&&out?.state==='archived')try{Object.assign(out,this.#presentationProfile(id))}catch(err){out.presentationError=err.message}
   // Primary Standard 11: add this session's cross-spread convergence (deterministic for the session; never blocks completion).
   if(out?.state==='archived'&&!this.synthetic&&out.kind!=='supplemental'&&out.kind!=='clarifier'&&!out.heatmap){try{const r=await this.#csc();out.convergence=this.cscEngine.session(id)}catch{}}
+  // Report the whole server time, including presentation and convergence work done after the archive step.
+  if(out?.timingMs){const extra=Math.round(performance.now()-t0)-out.timingMs.totalServer;if(extra>0){out.timingMs.stages.afterArchive=extra;out.timingMs.totalServer+=extra}}
   return out}
  // Cross-spread convergence (archived analysis/csc-v1.1.mjs + reporting extension). Incremental and cached.
  // Test hook: the primary rows CSC is computed from.

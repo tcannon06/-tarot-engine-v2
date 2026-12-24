@@ -12,6 +12,15 @@ const HERE=dirname(fileURLToPath(import.meta.url));
 const MAX_BODY=2*1024*1024;
 const digest=x=>createHash('sha256').update(x).digest();
 
+// Connection settings. Render's edge keeps idle HTTP/1.1 connections to the instance open for up to ~75 s
+// and reuses them; Node's default keepAliveTimeout (5 s) closes them first, so a request sent on a
+// connection Node has just closed fails at the edge (502 / "connector unavailable") without ever reaching
+// this server. Keep idle connections open longer than the edge does; headersTimeout must exceed it.
+export function configureServer(server){
+ server.keepAliveTimeout=120000;server.headersTimeout=125000;server.requestTimeout=300000;
+ return server;
+}
+const STARTED=new Date().toISOString();
 export function createApp(service,{token,publicUrl,mcpSecret}){
  if(!token||token.length<32)throw new Error('TAROT_API_TOKEN must be at least 32 characters');
  const authorized=req=>timingSafeEqual(digest(req.headers.authorization??''),digest('Bearer '+token));
@@ -21,7 +30,7 @@ export function createApp(service,{token,publicUrl,mcpSecret}){
   const send=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
   const url=new URL(req.url,'http://local'),path=url.pathname;
   try{
-   if(req.method==='GET'&&path==='/health')return send(200,{status:'ok',disk:(({free,total})=>({freeMB:free&&Math.round(free/1048576),totalMB:total&&Math.round(total/1048576)}))(service.repo.disk(false)),version:(process.env.RENDER_GIT_COMMIT??'').slice(0,7)||null,tools:mcp?mcp.toolNames:null});
+   if(req.method==='GET'&&path==='/health')return send(200,{status:'ok',startedAt:STARTED,uptimeS:Math.round(process.uptime()),disk:(({free,total})=>({freeMB:free&&Math.round(free/1048576),totalMB:total&&Math.round(total/1048576)}))(service.repo.disk(false)),version:(process.env.RENDER_GIT_COMMIT??'').slice(0,7)||null,tools:mcp?mcp.toolNames:null});
    if(req.method==='GET'&&path==='/openapi.json'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(openapi)}
    if(mcp&&mcp.matches(path)){
     const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>MAX_BODY)return send(413,{error:'payload too large'});chunks.push(c)}
@@ -66,7 +75,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  const service=new ReadingService({dataDir:env.TAROT_DATA_DIR,remote:env.TAROT_ARCHIVE_REMOTE,branch:env.TAROT_ARCHIVE_BRANCH||undefined,
   token:env.TAROT_ARCHIVE_TOKEN||null,synthetic:env.TAROT_MODE==='synthetic'}).init();
  const server=createApp(service,{token:env.TAROT_API_TOKEN,publicUrl:env.TAROT_PUBLIC_URL,mcpSecret:env.TAROT_MCP_SECRET});
- server.requestTimeout=120000;server.headersTimeout=15000;
+ configureServer(server);
  server.listen(Number(env.PORT||8787),env.TAROT_BIND||'0.0.0.0',()=>console.log(JSON.stringify({status:'listening',mode:env.TAROT_MODE||'primary'})));
  // Finish anything a crash or lost connection left half done (never draws again).
  const retry=()=>service.retryPending().catch(err=>console.error('retry failed:',err.message));
