@@ -7,13 +7,17 @@ export const DIR='data/communication-history-v1';
 const SERIES=['receptiveness','initiation'];
 
 // Service COMM28 archives newer than the migration are added on the fly (same record shape).
+// Same classifiers as tools/comm_history_migration.py (question wording decides the series when the spread name doesn't).
+const REC=/receptiv|receiving (additional )?communication|hearing from me|receiv\w* my apology|perceive my apology/i,INI=/independently|initiat|reestablish|re-establish|reach out to me|contact me/i;
+const seriesOfQuestion=q=>{const r=REC.test(q),i=INI.test(q);return r&&!i?'receptiveness':i&&!r?'initiation':null};
+// Live files: SUP-COMM28 bundles, and COMM templates drawn on their own (SUP28-…, SUP-COMM08-…).
 function liveRecords(repo,known){
  const out=[];
- for(const p of repo.git(['ls-files','readings']).split('\n').filter(f=>/\/SUP-COMM28-[^/]+\.json$/.test(f))){
+ for(const p of repo.git(['ls-files','readings']).split('\n').filter(f=>/\/SUP[^/]*\.json$/.test(f))){
   const id=p.split('/').pop().slice(0,-5);if(known.has(id))continue;
   const raw=repo.read(p),a=JSON.parse(raw);if(a.schema!=='supplementary-batch-v1')continue;
   for(const s of a.spreads)for(const x of s.positions){const m=/^(\d{4}-\d{2}-\d{2}) \| (.*)$/.exec(x.question);if(!m)continue;
-   const series=/^Receptiveness/i.test(s.spread)?'receptiveness':/^Initiation/i.test(s.spread)?'initiation':null;if(!series)continue;
+   const series=/^Receptiveness/i.test(s.spread)?'receptiveness':/^Initiation/i.test(s.spread)?'initiation':seriesOfQuestion(m[2]);if(!series)continue;
    out.push({recordId:`LIVE-${id}:${series}:${m[1]}:1`,readingKey:'LIVE-'+id,readingId:id,series,targetDate:m[1],drawnAt:a.timestamp,drawnAtPrecision:'recorded',
     card:x.card,orientation:x.orientation,score:Number.isInteger(x.labelScore)?x.labelScore:null,scoreLabel:x.label??null,
     scoringMethod:Number.isInteger(x.labelScore)?'service-label-v1':'none',question:m[2],deckSession:s.deckSession,interpretation:x.interpretation??null,

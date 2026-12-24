@@ -104,7 +104,8 @@ export class ReadingService{
  }
  #st(name,fn){const t=performance.now();try{return fn()}finally{if(this.stages)this.stages[name]=(this.stages[name]??0)+performance.now()-t}}
  draw({request,clientRequestId}){return this.exclusive(()=>this.#measure(()=>this.#draw(request,clientRequestId)))}
- async complete(id,body){const out=await this.exclusive(()=>this.#measure(()=>this.#complete(id,body)));
+ async complete(id,body,{profile}={}){const out=await this.exclusive(()=>this.#measure(()=>this.#complete(id,body)));
+  if(profile==='presentation'&&out?.state==='archived')try{Object.assign(out,this.#presentationProfile(id))}catch(err){out.presentationError=err.message}
   // Primary Standard 11: add this session's cross-spread convergence (deterministic for the session; never blocks completion).
   if(out?.state==='archived'&&!this.synthetic&&out.kind!=='supplemental'&&out.kind!=='clarifier'&&!out.heatmap){try{const r=await this.#csc();out.convergence=this.cscEngine.session(id)}catch{}}
   return out}
@@ -141,6 +142,48 @@ export class ReadingService{
  drawYesNo({request,question,clientRequestId}){return this.drawSupplemental({request,question,clientRequestId,spreads:['YN01']})}
  // SC01: one card for any open-ended question; same protected draw, completion and archive path as YN01, no determination.
  drawSingleCard({request,question,clientRequestId}){return this.drawSupplemental({request,question,clientRequestId,spreads:['SC01']})}
+ // Batches: several independent readings in one call. Each reading keeps its own fresh deck, protected
+ // draw, registration, capture and archive record (identical to drawing them one by one); the batch is
+ // one logical request, so its own unfinished readings don't block each other. Item i uses clientRequestId
+ // "<batch id>.<i>", so repeating the call with the same clientRequestId resumes it: captured readings are
+ // returned unchanged and only the missing ones are drawn.
+ async drawSingleCards({request,questions,clientRequestId}){
+  core.require(Array.isArray(questions)&&questions.length>=1&&questions.length<=10,'List 1 to 10 questions');
+  const items=questions.map(q=>{const x=typeof q==='string'?{question:q}:q;core.require(x&&typeof x.question==='string','Each item needs its exact question');
+   core.require(x.type===undefined||['single_card','yes_no'].includes(x.type),'type must be single_card or yes_no');
+   return {kind:'supplemental',args:{spreads:[x.type==='yes_no'?'YN01':'SC01'],question:x.question}}});
+  return this.#batch(request,clientRequestId,items);
+ }
+ async drawClarifiers({request,parentIds,clientRequestId}){
+  core.require(Array.isArray(parentIds)&&parentIds.length>=1&&parentIds.length<=10&&parentIds.every(x=>typeof x==='string'),'List 1 to 10 parent reading ids');
+  core.require(new Set(parentIds).size===parentIds.length,'Each parent can appear once per batch (draw a second clarifier of the same reading separately)');
+  return this.#batch(request,clientRequestId,parentIds.map(parentId=>({kind:'clarifier',args:{parentId}})));
+ }
+ async completeReadings({readings,profile}={}){
+  core.require(Array.isArray(readings)&&readings.length>=1&&readings.length<=20,'List 1 to 20 readings, each {id, summary, spreads}');
+  const results=[],rejected=[];
+  for(const x of readings){const {id,...body}=x??{};
+   try{results.push(await this.complete(id,body,{profile}))}catch(err){rejected.push({id:id??null,status:err.status??500,error:err.message})}}
+  return {completed:results.length,rejected:rejected.length,results,errors:rejected,
+   ...(rejected.length?{note:'Accepted readings are archived and stay archived. Fix and resubmit only the rejected readings (same ids); no cards change.'}:{})};
+ }
+ #batch(request,clientRequestId,items){
+  core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w:-]{1,90}$/.test(clientRequestId)),'Invalid clientRequestId (letters, digits, _ : - only)');
+  const batchId=clientRequestId??('B-'+randomUUID().replaceAll('-','').slice(0,20));
+  return this.exclusive(()=>this.#measure(()=>{
+   // An unfinished reading outside this batch still blocks, exactly as for a single draw.
+   const outside=this.#openGate(undefined,'extra',batchId);if(outside)return {...outside,batchId,note:outside.note+' The batch was not started.'};
+   const readings=[];
+   for(const [i,it] of items.entries()){
+    try{readings.push(this.#drawSupplementary(it.kind,request,batchId+'.'+i,{...it.args,batch:{id:batchId,index:i,size:items.length}}))}
+    catch(err){return {batchId,drawStatus:readings.length?'partial':'not_drawn',readings,failedItem:i,error:err.message,errorStatus:err.status??500,
+     note:'Readings already captured are kept with their cards. Call again with the same clientRequestId ('+batchId+') to resume; only the missing readings are drawn.'}}
+   }
+   return {batchId,drawStatus:readings.every(r=>r.drawStatus==='new_draw')?'new_draw':readings.some(r=>r.drawStatus==='new_draw')?'resumed':'existing_reading_returned',
+    newCardsDrawn:readings.filter(r=>r.drawStatus==='new_draw').length,readings,
+    completeWith:'complete_readings with one entry per reading: {id, summary, spreads} following each reading\'s completionSchema'};
+  }));
+ }
  drawClarifier({request,parentId,clientRequestId}){return this.exclusive(()=>this.#measure(()=>this.#drawSupplementary('clarifier',request,clientRequestId,{parentId})))}
  // Unfinished readings with their original cards and the exact completion schema (no state change).
  openReadings(){
@@ -322,6 +365,24 @@ export class ReadingService{
   if(r.error)out.error=r.error;
   return out;
  }
+ // Completion "presentation" profile: everything the standard presentation needs, from stored data only
+ // (no recalculation): the formatted presentation, the previous comparable Standard 11 session's stored
+ // spread/theme scores with changes, and stored historical daily averages.
+ #presentationProfile(id){
+  const r=this.row(id),out={presentation:this.presentation(id)};
+  if(r.kind!=='standard'||this.synthetic)return out;
+  const mine=JSON.parse(this.repo.read(r.archive_path)).completed.body.metrics.adjusted;
+  const prev=this.db.prepare("SELECT id,archive_path,created_at FROM v5_reading WHERE kind='standard' AND state='archived' AND created_at<? ORDER BY created_at DESC LIMIT 1").get(r.created_at);
+  const pa=prev&&JSON.parse(this.repo.read(prev.archive_path)??'null');
+  if(pa){const m=pa.completed.body.metrics.adjusted,d=(a,b)=>a==null||b==null?null:a-b;
+   out.previousComparable={id:prev.id,completedAt:pa.completed?.at??prev.created_at,index:m.index,themeBalanced:m.themeBalanced,
+    spreads:Object.fromEntries(Object.entries(mine.spreads).map(([k,v])=>[k,{now:v.index,previous:m.spreads[k]?.index??null,change:d(v.index,m.spreads[k]?.index)}])),
+    themes:Object.fromEntries(Object.entries(mine.themes).map(([k,v])=>[k,{now:v.index,previous:m.themes[k]?.index??null,change:d(v.index,m.themes[k]?.index)}])),
+    indexChange:d(mine.index,m.index)}}
+  const ptr=JSON.parse(this.repo.read('reports/latest-cumulative.json')??'null'),cp=ptr&&JSON.parse(this.repo.read(ptr.path)??'null');
+  if(cp)out.historicalDaily=Object.fromEntries(Object.entries(cp.daily).sort().map(([k,v])=>[k,{index:v.index,n:v.n,themes:Object.fromEntries(Object.entries(v.themes??{}).map(([t,x])=>[t,x.index]))}]));
+  return out;
+ }
  presentation(id){
   const r=this.row(id);if(!r.archive_path)throw fail(409,'Reading not completed');
   const a=JSON.parse(this.repo.read(r.archive_path)??'null');if(!a)throw fail(503,'Archive not available locally');
@@ -371,10 +432,11 @@ export class ReadingService{
  // Idempotent replay of a client request id, and the one-open-reading rule across all kinds.
  // One open reading per lane: Standard 11 never waits on an unfinished supplemental/clarifier,
  // and vice versa. Manual readings are never randomized and never block.
- #openGate(clientRequestId,lane){
+ #openGate(clientRequestId,lane,batchId){
   core.require(clientRequestId===undefined||(typeof clientRequestId==='string'&&/^[\w.:-]{1,100}$/.test(clientRequestId)),'Invalid clientRequestId');
   if(clientRequestId){const r=this.db.prepare('SELECT id FROM v5_reading WHERE client_request_id=?').get(clientRequestId);if(r){this.#recover(r.id);return {...this.reading(r.id),existing:true,drawStatus:'existing_reading_returned',newCardsDrawn:false,reason:'same clientRequestId as an earlier request'}}}
-  const open=this.db.prepare(`SELECT id FROM v5_reading WHERE state NOT IN ('archived','failed') AND ${lane==='standard'?"kind='standard'":"kind IN ('supplemental','clarifier')"} ORDER BY created_at LIMIT 1`).get();
+  const open=this.db.prepare(`SELECT id,registration FROM v5_reading WHERE state NOT IN ('archived','failed') AND ${lane==='standard'?"kind='standard'":"kind IN ('supplemental','clarifier')"} ORDER BY created_at`).all()
+   .find(x=>!batchId||JSON.parse(x.registration).batch?.id!==batchId);   // readings of the same requested batch don't block each other
   if(!open)return null;
   this.#recover(open.id);const v=this.reading(open.id);
   if(v.state==='interrupted')throw fail(409,'A previous draw '+open.id+' was interrupted with unknown outcome. It must be reviewed before another draw; it will never be redrawn.');
@@ -382,9 +444,9 @@ export class ReadingService{
    note:'NO NEW CARDS WERE DRAWN. This is the earlier unfinished '+v.kind+' reading '+v.id+' with its original cards. Complete it with complete_reading using completionSchema; then request the new draw again.'};
   throw fail(503,'Reading '+open.id+' is '+v.state+' and the private archive could not be reached to finish it. Retry shortly; no new cards will be drawn until it is resolved.');
  }
- #drawSupplementary(kind,request,clientRequestId,{spreads,parentId,question}){
+ #drawSupplementary(kind,request,clientRequestId,{spreads,parentId,question,batch}){
   core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
-  const gate=this.#openGate(clientRequestId,'extra');if(gate)return gate;
+  const gate=this.#openGate(clientRequestId,'extra',batch?.id);if(gate)return gate;
   this.#st('initialSync',()=>this.repo.ensureFresh(30000));
   const id='D2-'+randomUUID().replaceAll('-',''),registeredAt=core.pacificNow(this.now()),date=registeredAt.slice(0,10);
   let planned,readingId;
@@ -402,6 +464,7 @@ export class ReadingService{
   }
   const reg=planned.transportId?supclar.registration({id,readingId,request,registeredAt,planned,transport:sup.TRANSPORT,pins:{captureBlob:sup.PINS.capture,deckBlob:sup.PINS.deck}})
    :{...sup.registration({id,readingId,mode:kind,request,registeredAt,planned,parentId}),...(planned.bundle?{bundle:planned.bundle}:{})};
+  if(batch)reg.batch=batch;
   this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'registered',JSON.stringify(reg),kind);
   this.event(id,'registered');
   this.#st('reserveCommit',()=>this.#reserve(id));this.#execute(id);
@@ -467,11 +530,11 @@ export class ReadingService{
    const files={[this.regPath(id)]:regRaw,[this.prefix(id)+'reservation.json']:reservation};
    if(!this.synthetic){
     const registry=JSON.parse(repo.read(REGISTRY));
-    const blocking=Object.entries(registry.requests).filter(([k,v])=>k!==reg.authorizationKey&&!TERMINAL.has(v.state));
+    const blocking=Object.entries(registry.requests).filter(([k,v])=>k!==reg.authorizationKey&&!TERMINAL.has(v.state)&&!(reg.batch&&v.batch===reg.batch.id));
     if(blocking.length)throw fail(409,'Another reading is outstanding in the archive ('+blocking.map(([,v])=>v.id).join(', ')+'); it must be completed or reconciled first');
     registry.requests[reg.authorizationKey]=kind==='standard'
      ?{id,state:'reserved',transport,serviceBlobs:reg.serviceBlobs,registrationBlob:core.blob(regRaw),reservationBlob:core.blob(reservation)}
-     :{id,readingId:reg.readingId,mode:reg.mode,state:'reserved',transport,pins:reg.pins,...(reg.parent?{parent:reg.parent}:{}),serviceBlobs:this.serviceBlobs,registrationBlob:core.blob(regRaw),reservationBlob:core.blob(reservation)};
+     :{id,readingId:reg.readingId,mode:reg.mode,state:'reserved',transport,pins:reg.pins,...(reg.parent?{parent:reg.parent}:{}),...(reg.batch?{batch:reg.batch.id}:{}),serviceBlobs:this.serviceBlobs,registrationBlob:core.blob(regRaw),reservationBlob:core.blob(reservation)};
     files[REGISTRY]=pretty(registry);
    }
    return {files,message:'Reserve service draw '+id+' before randomization'};

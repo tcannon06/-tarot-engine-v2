@@ -24,7 +24,7 @@ function spreadsIn(path,raw){
 export function coverage(repo,catalog){
  const all=catalog.spreads,byId=new Map(all.map(d=>[d.spread,d])),byCode=new Map();
  for(const d of all){const c=cat.codeOf(d.spread);if(!byCode.has(c))byCode.set(c,[]);byCode.get(c).push(d.spread)}
- const aliases=new Set([...(catalog.bundles??[]).flatMap(b=>[b.bundle,...b.aliases]),...(catalog.batchAliases??[]).map(b=>b.alias)].map(x=>cat.codeOf(x)));
+ const aliases=new Set([...(catalog.bundles??[]).flatMap(b=>[b.bundle,...b.aliases]),...(catalog.batchAliases??[]).map(b=>b.alias),...(catalog.freeQuestionSpreads??[]).map(f=>f.spread)].map(x=>cat.codeOf(x)));   // free-question types (YN01, SC01) need no spread entry
  const unresolvedKnown=new Set(Object.keys(catalog.knownUnresolved??{}).map(cat.codeOf));
  const usage=new Map(),unregistered=new Map();
  for(const p of repo.git(['ls-files','readings']).split('\n').filter(f=>/\.(json|md)$/.test(f))){
