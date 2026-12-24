@@ -38,6 +38,7 @@ export class ArchiveRepo{
   this.git(['config','user.name',this.author]);this.git(['config','user.email','tarot-service@users.noreply.github.com']);
   // Bounded git memory (Render Starter has 512 MB): small pack windows and caches, one thread.
   for(const [k,v] of [['pack.threads','1'],['pack.windowMemory','32m'],['pack.deltaCacheSize','16m'],['core.packedGitLimit','64m'],['core.packedGitWindowSize','16m'],['core.deltaBaseCacheLimit','16m'],['core.bigFileThreshold','16m'],['gc.auto','0']])this.git(['config',k,v]);
+  this.dirty=true;   // after a restart the working copy may hold an interrupted write: always reset it to the remote
   this.sync();
  }
  // Per-request timing (set by the service): GitHub round trips vs local git work.
@@ -48,7 +49,7 @@ export class ArchiveRepo{
   const remote=this.git(['rev-parse','refs/remotes/origin/'+this.branch]).trim();
   // Reset the working copy only when it may differ from the remote (another writer, or an unfinished local write).
   if(this.dirty||this.known?.head!==remote||this.head()!==remote){
-   this.git(['checkout','-q','-B',this.branch,'refs/remotes/origin/'+this.branch]);
+   this.git(['checkout','-q','-f','-B',this.branch,'refs/remotes/origin/'+this.branch]);
    this.git(['reset','-q','--hard','refs/remotes/origin/'+this.branch]);
    this.git(['clean','-qfd']);
   }
