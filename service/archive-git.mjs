@@ -3,7 +3,7 @@
 // and the change is recomputed on the new head. After a push the remote branch head is read back
 // and must equal the local commit, which pins every committed byte.
 import {execFileSync} from 'node:child_process';
-import {existsSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {existsSync,mkdirSync,writeFileSync,readFileSync,rmSync,statfsSync,readdirSync,statSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 
 export const TRANSIENT=/returned error: (5\d\d|429)|unable to access|Could not resolve host|Connection (reset|refused|timed out)|timed out|early EOF|RPC failed|hung up unexpectedly|gnutls|SSL|TLS|Temporary failure/i;
@@ -30,14 +30,29 @@ export class ArchiveRepo{
    }
   }}finally{const ms=performance.now()-t0;if(this.timing){const k=network?'github':'local';this.timing[k].count++;this.timing[k].ms+=ms;if(network)this.timing.github.by[args[0]]=(this.timing.github.by[args[0]]??0)+1}}
  }
+ // Disk usage of the data volume and of this working copy's .git (bytes).
+ disk(withGit=true){let free=null,total=null;try{const f=statfsSync(dirname(this.dir));free=f.bavail*f.bsize;total=f.blocks*f.bsize}catch{}
+  const walk=d=>{let n=0;try{for(const e of readdirSync(d,{withFileTypes:true})){const q=join(d,e.name);n+=e.isDirectory()?walk(q):statSync(q).size}}catch{}return n};
+  return {free,total,archiveGit:!withGit?null:existsSync(join(this.dir,'.git'))?walk(join(this.dir,'.git')):0}}
+ // The working copy is a disposable cache of the remote (every write is pushed before it counts),
+ // so it can always be rebuilt: used when the volume is nearly full or the copy is damaged.
+ rebuild(reason){console.log(JSON.stringify({archive:'rebuilding local copy',reason,before:this.disk()}));rmSync(this.dir,{recursive:true,force:true});this.known=null}
  init(){
+  const MB=1<<20,d=this.disk();console.log(JSON.stringify({archive:'startup disk',freeMB:d.free&&Math.round(d.free/MB),totalMB:d.total&&Math.round(d.total/MB),archiveGitMB:Math.round(d.archiveGit/MB)}));
+  if(existsSync(join(this.dir,'.git'))&&((d.free!==null&&d.free<300*MB)||d.archiveGit>400*MB))this.rebuild('low disk space');
+  try{this.#open()}catch(err){if(err.transient)throw err;this.rebuild(err.message.slice(0,200));this.#open()}   // any local damage: rebuild once from the remote
+ }
+ #open(){
   if(!existsSync(join(this.dir,'.git'))){
    mkdirSync(this.dir,{recursive:true,mode:0o700});
    this.git(['init','-q']);this.git(['remote','add','origin',this.remote]);
   }
   this.git(['config','user.name',this.author]);this.git(['config','user.email','tarot-service@users.noreply.github.com']);
   // Bounded git memory (Render Starter has 512 MB): small pack windows and caches, one thread.
-  for(const [k,v] of [['pack.threads','1'],['pack.windowMemory','32m'],['pack.deltaCacheSize','16m'],['core.packedGitLimit','64m'],['core.packedGitWindowSize','16m'],['core.deltaBaseCacheLimit','16m'],['core.bigFileThreshold','16m'],['gc.auto','0']])this.git(['config',k,v]);
+  for(const [k,v] of [['pack.threads','1'],['pack.windowMemory','32m'],['pack.deltaCacheSize','16m'],['core.packedGitLimit','64m'],['core.packedGitWindowSize','16m'],['core.deltaBaseCacheLimit','16m'],['core.bigFileThreshold','16m'],
+   // Keep the copy small: fetches trigger automatic, synchronous clean-up of old packs and unreachable objects.
+   ['gc.auto','2000'],['gc.autoPackLimit','10'],['gc.autoDetach','false'],['gc.pruneExpire','1.day.ago'],['gc.reflogExpire','1.day'],['gc.reflogExpireUnreachable','1.day']])this.git(['config',k,v]);
+  rmSync(join(this.dir,'.git','index.lock'),{force:true});   // left behind by a crash
   this.dirty=true;   // after a restart the working copy may hold an interrupted write: always reset it to the remote
   this.sync();
  }
