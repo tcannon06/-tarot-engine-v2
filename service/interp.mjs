@@ -8,7 +8,7 @@ const BASE=['shortMeaning','interpretation','alternatives'];
 // readingType + per-position fields + per-spread requirements, from the registration.
 export function schemaFor(kind,reg){
  const yn=reg.spreads.some(s=>s.yesNo);
- const type=kind==='standard'?'standard':kind==='manual'?'manual':kind==='clarifier'?(reg.parentKind==='supplemental'?'supplemental_clarifier':'standard_clarifier'):yn?'yes_no':'supplemental';
+ const type=kind==='standard'?'standard':kind==='manual'?'manual':kind==='clarifier'?(reg.parentKind==='supplemental'?'supplemental_clarifier':'standard_clarifier'):yn?'yes_no':reg.spreads.some(s=>s.singleCard)?'single_card':'supplemental';
  const fields=type==='supplemental_clarifier'?[...BASE,'combinedInterpretation']:type==='yes_no'?[...BASE,'determination']:BASE;
  const labels=!!reg.bundle?.scoring;
  const spreads=reg.spreads.map(s=>({spread:s.spread,positions:s.positions.length,...(labels?{labels:'one whole number per position, -2 to 2'}:{})}));

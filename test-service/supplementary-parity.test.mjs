@@ -26,7 +26,7 @@ test('historical supplemental and clarifier readings replay',{skip:!root&&'priva
    // Catalog as registered (its blob is pinned in the registration).
    const catalogRaw=Buffer.from(execFileSync('git',['-C',root,'log','--format=%H','-n','400','--',CATALOG]).toString().split('\n').filter(Boolean).map(c=>execFileSync('git',['-C',root,'show',c+':'+CATALOG])).find(b=>blob(b)===reg.catalogBlob)??Buffer.alloc(0));
    if(catalogRaw.length){
-    const yn=reg.spreads[0]?.yesNo,p=yn?cat.plan({catalogRaw,ids:[reg.spreads[0].spread],readingId:reg.readingId,date:reg.registeredAt.slice(0,10),question:reg.spreads[0].positions[0].question}):reg.bundle?cat.plan({catalogRaw,ids:[reg.bundle.id],readingId:reg.readingId,date:reg.registeredAt.slice(0,10)})
+    const yn=reg.spreads[0]?.yesNo||reg.spreads[0]?.singleCard,p=yn?cat.plan({catalogRaw,ids:[reg.spreads[0].spread],readingId:reg.readingId,date:reg.registeredAt.slice(0,10),question:reg.spreads[0].positions[0].question}):reg.bundle?cat.plan({catalogRaw,ids:[reg.bundle.id],readingId:reg.readingId,date:reg.registeredAt.slice(0,10)})
      :planSupplemental({catalogRaw,spreadIds:reg.spreads.map(s=>s.spread),readingId:reg.readingId,approvalCheck:false});  // historical registrations predate the approval gate
     assert.deepEqual(p.spreads,reg.spreads,id+' registered spreads');
     p.plan.forEach((s,i)=>{assert.equal(t.results[i].deckSession,s.deckSession);assert.equal(t.results[i].remainingBefore,s.remaining.length);assert.ok(t.results[i].cards.every(c=>s.remaining.includes(c[1])))});

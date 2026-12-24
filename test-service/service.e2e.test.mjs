@@ -175,7 +175,7 @@ test('MCP endpoint: secret path, tool flow, no redraw',{skip:!ROOT&&'private arc
   const note=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})});
   assert.equal(note.status,202);
   const tools=(await rpc('tools/list')).body.result.tools.map(t=>t.name);
-  assert.deepEqual(tools,['draw_reading','complete_reading','find_supplemental','propose_supplemental','approve_supplemental','draw_yes_no','get_open_readings','draw_supplemental','draw_clarifier','revise_interpretation','record_manual_reading','query_history','get_reading','get_presentation','get_tracking','get_status']);
+  assert.deepEqual(tools,['draw_reading','complete_reading','find_supplemental','propose_supplemental','approve_supplemental','draw_yes_no','draw_single_card','get_open_readings','draw_supplemental','draw_clarifier','revise_interpretation','record_manual_reading','query_history','get_reading','get_presentation','get_tracking','get_status']);
   const d=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'MCP synthetic reading'}})).body.result;
   assert.equal(d.isError,false);const draw=d.structuredContent;assert.equal(draw.state,'captured');
   const again=(await rpc('tools/call',{name:'draw_reading',arguments:{request:'again'}})).body.result.structuredContent;

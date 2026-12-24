@@ -25,3 +25,19 @@ export function yesNoHistory(repo,{from,to,question}={}){
   byDetermination:rows.reduce((m,r)=>(m[r.determination??'not recorded']=(m[r.determination??'not recorded']??0)+1,m),{}),readings:rows,
   note:'Historical readings (Dec 14) were drawn in an assistant\'s own Python, before the protected service; their determination is taken only from an explicit recorded assessment, otherwise null.'};
 }
+
+// SC01 standalone single-card readings (service-drawn only). Exact question, card, orientation and
+// interpretations as archived; no determination or score. Never part of Standard 11 tracking.
+export function singleCardHistory(repo,{from,to,question}={}){
+ const out=[];
+ for(const p of repo.git(['ls-files','readings']).split('\n').filter(f=>/\/SC01-[^/]+\.json$/.test(f))){
+  const raw=repo.read(p),d=JSON.parse(raw),x=d.spreads[0].positions[0];
+  out.push({id:d.id,transportId:d.transportId,drawnAt:d.timestamp,question:x.question,card:x.card,orientation:ORI[x.orientation]??x.orientation,
+   shortMeaning:x.shortMeaning,interpretation:x.interpretation,alternatives:x.alternatives,summary:d.summary,
+   verification:{kind:'service',status:d.verification?.status,receiptBlob:d.verification?.receiptBlob},path:p,blob:blob(raw)});
+ }
+ const q=question?String(question).toLowerCase():null;
+ const rows=out.filter(r=>(!from||String(r.drawnAt).slice(0,10)>=from)&&(!to||String(r.drawnAt).slice(0,10)<=to)&&(!q||String(r.question).toLowerCase().includes(q)))
+  .sort((a,b)=>String(a.drawnAt)<String(b.drawnAt)?-1:1);
+ return {schema:'single-card-history-v1',separateFromStandard11:true,count:rows.length,readings:rows,note:'Clarifiers of SC01 readings are listed under their own ids (reading mode).'};
+}

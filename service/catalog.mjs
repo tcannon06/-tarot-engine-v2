@@ -66,9 +66,12 @@ export function plan({catalogRaw,ids,readingId,date,question}){
  const defs=new Map();for(const d of catalog.spreads){require(!defs.has(d.spread),'Duplicate catalog definition '+d.spread);defs.set(d.spread,d)}
  const spreads=spreadIds.map(id=>{
   const fq=question!==undefined&&freeQuestionOf(catalog,id);   // YN01 with a question = free-question draw; without one, the recovered fixed-question entry
-  if(fq){require(typeof question==='string'&&question.trim().length>=3&&question.length<=500,'A yes/no draw needs the exact question (3 to 500 characters)');
-   require(spreadIds.length===1,'Draw a yes/no question on its own');
-   return {spread:fq.spread,positions:[{position:1,question:question.trim()}],definitionSource:fq.source,yesNo:true};}
+  if(fq){const sc=fq.readingType==='single_card',what=sc?'A single-card draw':'A yes/no draw';
+   require(typeof question==='string'&&question.trim().length>=3&&question.length<=500,what+' needs the exact question (3 to 500 characters)');
+   require(spreadIds.length===1,what+' is drawn on its own');
+   // SC01 keeps the question exactly as submitted; YN01 keeps its existing (trimmed) behaviour.
+   return sc?{spread:fq.spread,positions:[{position:1,question}],definitionSource:fq.source,singleCard:true}
+    :{spread:fq.spread,positions:[{position:1,question:question.trim()}],definitionSource:fq.source,yesNo:true};}
   const d=defs.get(id);require(d,'Unknown supplemental spread '+id+'. Use find_supplemental to look it up.');
   const st=status(catalog,d);
   require(st==='resolved',st==='confirmation_required'?`Spread ${id} was recovered from the archive. Show the user its exact questions once; after the user confirms them call approve_supplemental with those exact questions, then draw.`
@@ -92,8 +95,10 @@ export function find(catalog,query,date){
    ...(d.recovered?{recoveredFrom:d.source.readingIds?.length?d.source.readingIds:d.source.files.map(f=>f.path),uses:d.source.uses}:{}),
    ...(d.supersedes?{supersedes:d.supersedes}:{}),
    ...(vers.length>1?{versions:vers.map(x=>({spread:x.spread,approval:status(catalog,x),current:!all.some(y=>y.supersedes===x.spread)}))}:{})}};
- const fq=freeQuestionOf(catalog,query)??(/\byes\s*\/?\s*no\b|\byn01\b/i.test(query)?(catalog.freeQuestionSpreads??[])[0]:null);
- if(fq)return {state:'resolved',freeQuestion:{spread:fq.spread,title:fq.title,cardCount:1,determination:fq.determination,note:'Any question; no approval needed. Draw with draw_yes_no.'},drawWith:{tool:'draw_yes_no'}};
+ const fqs=catalog.freeQuestionSpreads??[],fqOf=id=>fqs.find(f=>f.spread===id)??null;
+ const fq=freeQuestionOf(catalog,query)??(/\byes\s*\/?\s*no\b|\byn01\b/i.test(query)?fqOf('YN01'):/\bsingle[\s-]*card\b|\bone[\s-]*card\b|\bsc01\b/i.test(query)?fqOf('SC01'):null);
+ if(fq){const tool=fq.readingType==='single_card'?'draw_single_card':'draw_yes_no';
+  return {state:'resolved',freeQuestion:{spread:fq.spread,title:fq.title,cardCount:1,...(fq.determination?{determination:fq.determination}:{}),note:'Any question; no approval needed. Draw with '+tool+'.'},drawWith:{tool}};}
  const b=bundleOf(catalog,query)??(catalog.bundles??[]).find(b=>[b.bundle,...b.aliases].some(a=>(' '+q+' ').includes(' '+norm(a)+' ')));
  if(b){const members=b.members.map(id=>all.find(d=>d.spread===id));
   const st=members.every(d=>status(catalog,d)==='resolved')?'resolved':'approval_required';
