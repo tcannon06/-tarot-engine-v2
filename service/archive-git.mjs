@@ -81,6 +81,19 @@ export class ArchiveRepo{
  remoteHead(){const out=this.git(['ls-remote','origin','refs/heads/'+this.branch]);return out.split(/\s/)[0]}
  // build(repo) runs on a freshly synced head and returns {files:{path:Buffer}, message, result}.
  // Returns null files to mean "nothing to write". Retries on a moved remote; never forces.
+ // Several independent changes in ONE commit and push (batches). Each build sees the files written by
+ // the builds before it (an overlay on the working copy), exactly as if they had been committed one
+ // after another. Same guarantees as transact: non-force push, server confirmation, file readback; a
+ // moved remote re-runs every build on the new head. results[i] is build i's result.
+ transactGroup(builds,{message}={}){
+  return this.transact(repo=>{
+   const acc=new Map(),results=[],msgs=[],buf=v=>Buffer.isBuffer(v)?v:Buffer.from(v);
+   const view={read:p=>acc.has(p)?acc.get(p):repo.read(p),exists:p=>acc.has(p)||repo.exists(p),path:p=>repo.path(p),dir:repo.dir};
+   for(const b of builds){const out=b(view)??{};results.push(out.result);
+    if(out.files){for(const [k,v] of Object.entries(out.files))acc.set(k,buf(v));if(out.message)msgs.push(out.message)}}
+   return {files:acc.size?Object.fromEntries(acc):null,message:(message??'Batch')+(msgs.length?'\n\n'+msgs.join('\n'):''),result:results};
+  });
+ }
  transact(build,{attempts=4}={}){
   let last;
   for(let i=0;i<attempts;i++){

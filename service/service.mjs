@@ -161,10 +161,23 @@ export class ReadingService{
  }
  async completeReadings({readings,profile}={}){
   core.require(Array.isArray(readings)&&readings.length>=1&&readings.length<=20,'List 1 to 20 readings, each {id, summary, spreads}');
-  const results=[],rejected=[];
-  for(const x of readings){const {id,...body}=x??{};
-   try{results.push(await this.complete(id,body,{profile}))}catch(err){rejected.push({id:id??null,status:err.status??500,error:err.message})}}
-  return {completed:results.length,rejected:rejected.length,results,errors:rejected,
+  const rejected=[],accepted=[];
+  // Validate and store every submission, then archive all accepted single-card/supplemental/clarifier
+  // readings in ONE commit (Standard 11 and manual readings keep their own archive step).
+  const t=await this.exclusive(()=>this.#measure(()=>{
+   for(const x of readings){const {id,...body}=x??{};
+    try{this.#complete(id,body,{deferArchive:true});accepted.push({id,body})}catch(err){rejected.push({id:id??null,status:err.status??500,error:err.message})}}
+   const steps=[];
+   for(const {id} of accepted){const st=this.row(id).state,k=this.kindOf(id);
+    if(['completed','archive_pending'].includes(st)&&k!=='standard'&&k!=='manual')try{steps.push(this.#archiveSupplementary(id,true))}catch{}}
+   if(steps.length){try{const {commit}=this.#st('archiveCommit',()=>this.repo.transactGroup(steps.map(x=>x.build),{message:`Archive ${steps.length} service reading(s)`}));steps.forEach(x=>x.after(commit))}
+    catch(err){steps.forEach(x=>x.pending(err))}}
+   return {};
+  }));
+  // Results (already archived: no further commits; anything still pending is retried one by one here).
+  const results=[];
+  for(const a of accepted){try{results.push(await this.complete(a.id,a.body,{profile}))}catch(err){rejected.push({id:a.id,status:err.status??500,error:err.message})}}
+  return {completed:results.length,rejected:rejected.length,results,errors:rejected,timingMs:t.timingMs,
    ...(rejected.length?{note:'Accepted readings are archived and stay archived. Fix and resubmit only the rejected readings (same ids); no cards change.'}:{})};
  }
  #batch(request,clientRequestId,items){
@@ -173,12 +186,31 @@ export class ReadingService{
   return this.exclusive(()=>this.#measure(()=>{
    // An unfinished reading outside this batch still blocks, exactly as for a single draw.
    const outside=this.#openGate(undefined,'extra',batchId);if(outside)return {...outside,batchId,note:outside.note+' The batch was not started.'};
-   const readings=[];
+   // Register every new reading, then: ONE commit reserving them all (before any randomization), the
+   // protected draws, ONE commit preserving every capture (before any card is returned). Readings that
+   // already exist for this batch (same clientRequestId) are returned unchanged.
+   const readings=new Array(items.length).fill(null),fresh=[];let failure=null;
    for(const [i,it] of items.entries()){
-    try{readings.push(this.#drawSupplementary(it.kind,request,batchId+'.'+i,{...it.args,batch:{id:batchId,index:i,size:items.length}}))}
-    catch(err){return {batchId,drawStatus:readings.length?'partial':'not_drawn',readings,failedItem:i,error:err.message,errorStatus:err.status??500,
-     note:'Readings already captured are kept with their cards. Call again with the same clientRequestId ('+batchId+') to resume; only the missing readings are drawn.'}}
+    try{const out=this.#drawSupplementary(it.kind,request,batchId+'.'+i,{...it.args,batch:{id:batchId,index:i,size:items.length},registerOnly:true});
+     if(out.registeredId)fresh.push({i,id:out.registeredId});else readings[i]=out}
+    catch(err){failure={item:i,error:err.message,status:err.status??500};break}
    }
+   const partial=(f)=>({batchId,drawStatus:readings.some(Boolean)?'partial':'not_drawn',readings:readings.filter(Boolean),failedItem:f.item,error:f.error,errorStatus:f.status,
+    note:'Readings already captured are kept with their cards. Call again with the same clientRequestId ('+batchId+') to resume; only the missing readings are drawn.'});
+   if(fresh.length){
+    const rs=fresh.map(f=>this.#reserveStep(f.id));
+    try{const {commit}=this.#st('reserveCommit',()=>this.repo.transactGroup(rs.map(x=>x.build),{message:`Batch ${batchId}: reserve ${fresh.length} service draw(s) before randomization`}));rs.forEach(x=>x.after(commit))}
+    catch(err){return partial({item:fresh[0].i,error:'Reservation not saved; no cards were drawn: '+err.message,status:err.status??503})}
+    const caps=[];
+    for(const f of fresh){try{caps.push({...f,...this.#randomize(f.id)})}catch(err){failure??={item:f.i,error:err.message,status:err.status??500}}}
+    const cs=caps.map(c=>({c,step:this.#receiptStep(c.id,c.raw,c.receipt)}));
+    if(cs.length){
+     try{const {commit}=this.#st('captureCommit',()=>this.repo.transactGroup(cs.map(x=>x.step.build),{message:`Batch ${batchId}: preserve ${cs.length} service capture(s)`}));
+      for(const {c,step} of cs){try{step.after(commit);readings[c.i]={...this.reading(c.id),drawStatus:'new_draw',newCardsDrawn:true}}catch(err){failure??={item:c.i,error:err.message,status:err.status??500}}}}
+     catch(err){return partial({item:cs[0].c.i,error:'Cards were drawn but their capture is not yet saved (they will not be redrawn): '+err.message,status:err.status??503})}
+    }
+   }
+   if(failure)return partial(failure);
    return {batchId,drawStatus:readings.every(r=>r.drawStatus==='new_draw')?'new_draw':readings.some(r=>r.drawStatus==='new_draw')?'resumed':'existing_reading_returned',
     newCardsDrawn:readings.filter(r=>r.drawStatus==='new_draw').length,readings,
     completeWith:'complete_readings with one entry per reading: {id, summary, spreads} following each reading\'s completionSchema'};
@@ -444,7 +476,7 @@ export class ReadingService{
    note:'NO NEW CARDS WERE DRAWN. This is the earlier unfinished '+v.kind+' reading '+v.id+' with its original cards. Complete it with complete_reading using completionSchema; then request the new draw again.'};
   throw fail(503,'Reading '+open.id+' is '+v.state+' and the private archive could not be reached to finish it. Retry shortly; no new cards will be drawn until it is resolved.');
  }
- #drawSupplementary(kind,request,clientRequestId,{spreads,parentId,question,batch}){
+ #drawSupplementary(kind,request,clientRequestId,{spreads,parentId,question,batch,registerOnly}){
   core.require(typeof request==='string'&&request.trim()&&request.length<=4000,'Exact user request text required');
   const gate=this.#openGate(clientRequestId,'extra',batch?.id);if(gate)return gate;
   this.#st('initialSync',()=>this.repo.ensureFresh(30000));
@@ -467,6 +499,7 @@ export class ReadingService{
   if(batch)reg.batch=batch;
   this.db.prepare('INSERT INTO v5_reading(id,client_request_id,created_at,state,registration,kind) VALUES(?,?,?,?,?,?)').run(id,clientRequestId??null,this.now().toISOString(),'registered',JSON.stringify(reg),kind);
   this.event(id,'registered');
+  if(registerOnly)return {registeredId:id};
   this.#st('reserveCommit',()=>this.#reserve(id));this.#execute(id);
   return {...this.reading(id),drawStatus:'new_draw',newCardsDrawn:true};
  }
@@ -519,10 +552,13 @@ export class ReadingService{
   });
   return {...result,state:'approved',catalogCommit:commit,note:'Approved exactly as shown. It can now be drawn with draw_supplemental.'};
  }
- #reserve(id){
+ #reserve(id){const st=this.#reserveStep(id);st.after(this.repo.transact(st.build).commit)}
+ // Each archive step is a build (what to write, computed from the current archive) plus what to record
+ // locally once its commit is confirmed, so single readings and batches share exactly the same logic.
+ #reserveStep(id){
   const r=this.row(id),reg=JSON.parse(r.registration),regRaw=pretty(reg),kind=r.kind,transport=kind==='standard'?core.TRANSPORT:sup.TRANSPORT;
   const reservation=core.encode({id,registrationBlob:core.blob(regRaw),host:'service',transport,state:'executing',...(kind==='standard'?{}:{readingId:reg.readingId,mode:reg.mode})});
-  const {commit}=this.repo.transact(repo=>{
+  return {build:repo=>{
    if(repo.exists(this.prefix(id)+'reservation.json')){
     if(!repo.read(this.prefix(id)+'reservation.json').equals(reservation))throw fail(409,'Conflicting reservation in archive');
     return {files:null};
@@ -538,10 +574,11 @@ export class ReadingService{
     files[REGISTRY]=pretty(registry);
    }
    return {files,message:'Reserve service draw '+id+' before randomization'};
-  });
-  this.set(id,{state:'reserved',reservation_commit:commit});this.event(id,'reserved',{commit});
+  },after:commit=>{this.set(id,{state:'reserved',reservation_commit:commit});this.event(id,'reserved',{commit})}};
  }
- #execute(id){
+ #execute(id){const {raw,receipt}=this.#randomize(id);this.#st('captureCommit',()=>this.#commitReceipt(id,raw,receipt))}
+ // Protected draw for a reserved reading; the receipt is kept locally (and in the database) until committed.
+ #randomize(id){
   const r=this.row(id),reg=JSON.parse(r.registration);
   const marker=join(this.receipts,id+'.reserved'),file=join(this.receipts,id+'.receipt.json');
   if(!existsSync(file)){
@@ -554,11 +591,12 @@ export class ReadingService{
   const raw=readFileSync(file),receipt=JSON.parse(raw);
   this.crashPoint('after_draw');
   this.set(id,{receipt:raw.toString('utf8')});this.event(id,'drawn');
-  this.#st('captureCommit',()=>this.#commitReceipt(id,raw,receipt));
+  return {raw,receipt};
  }
- #commitReceipt(id,raw,receipt){
+ #commitReceipt(id,raw,receipt){const st=this.#receiptStep(id,raw,receipt);st.after(this.repo.transact(st.build).commit)}
+ #receiptStep(id,raw,receipt){
   const reg=JSON.parse(this.row(id).registration),path=this.prefix(id)+'receipt.json';
-  const {commit}=this.repo.transact(repo=>{
+  return {build:repo=>{
    if(repo.exists(path)){if(!repo.read(path).equals(raw))throw fail(500,'Archive holds a different receipt for '+id);return {files:null}}
    const files={[path]:raw};
    if(!this.synthetic){
@@ -567,11 +605,12 @@ export class ReadingService{
     Object.assign(entry,{state:receipt.trace.failed?'failed_preserved':'captured',receiptBlob:core.blob(raw)});files[REGISTRY]=pretty(registry);
    }
    return {files,message:'Preserve service capture '+id};
-  });
+  },after:commit=>{
   if(receipt.trace.failed){this.set(id,{state:'failed',receipt_commit:commit,error:'Draw failed and was preserved; not redrawn'});this.event(id,'failed_preserved',{commit});throw fail(500,'Draw failed and was preserved; not redrawn')}
   const got=this.kindOf(id)==='standard'?e.status(this.db,id):{state:'n/a'};
   if(got.state==='registered_or_interrupted')e.capture(this.db,id,{trace:receipt.trace,executionOutput:receipt.executionOutput,pythonCode:receipt.pythonCode});
   this.set(id,{state:'captured',receipt_commit:commit});this.event(id,'captured',{commit});
+  }};
  }
  // Bring a reading forward after a crash or lost connection, without ever drawing twice.
  #recover(id){
@@ -589,7 +628,7 @@ export class ReadingService{
  }
 
  // ---- complete ----------------------------------------------------------------------
- #complete(id,body){
+ #complete(id,body,{deferArchive=false}={}){
   const r=this.row(id);
   if(['registered','reserved','drawn','recorded'].includes(r.state))this.#recover(id);
   const s=this.row(id);
@@ -603,7 +642,7 @@ export class ReadingService{
    if(standard)e.complete(this.db,id,sub);
    this.set(id,{submission:JSON.stringify(sub),state:'completed'});this.event(id,'scored');this.crashPoint('after_score');
   }
-  if(this.row(id).state!=='archived')this.#archive(id);
+  if(this.row(id).state!=='archived'){if(deferArchive)return {deferred:true};this.#archive(id)}
   const done=this.row(id);
   if(done.state!=='archived')return {...JSON.parse(done.completion),archive:'pending',note:'Scores are verified and stored. Archive commit will retry automatically.'};
   return JSON.parse(done.completion);
@@ -638,7 +677,7 @@ export class ReadingService{
   a.verification.externalProtectedVerification=false;a.verification.serviceVerified=true;a.source='Service capture (pinned supplementary selection) and complete original interpretation';
   return {archive:a,parentRaw};
  }
- #archiveSupplementary(id){
+ #archiveSupplementary(id,stepOnly=false){
   const r=this.row(id),reg=JSON.parse(r.registration),receipt=JSON.parse(r.receipt),{archive,parentRaw}=this.#assemble(id,reg,receipt,JSON.parse(r.submission));
   const bytes=pretty(archive),archiveBlob=core.blob(bytes),date=archive.timestamp.slice(0,10);
   const path=this.synthetic?this.prefix(id)+'archive.json':`readings/${date}/${archive.id}.json`;
@@ -657,8 +696,7 @@ export class ReadingService{
    scores:scores?{note:'Clarifier scores: original (stored), clarifier and combined (equal weight per position). Not added to primary tracking.',adjusted:view(scores.adjusted),full:view(scores.full),spreads:Object.fromEntries(Object.entries(scores.adjusted.spreads).map(([k,v])=>[k,v]))}:null,
    ...(heat?{heatmap:{days:heat.days,weeks:heat.weeks,totals:heat.totals,averages:heat.averages,reportPath:scorePath,markdown:cat.heatmapMarkdown(heat)}}:{}),
    tracking:null,note:reg.mode==='supplemental'?'Supplemental readings are archived but not scored or added to primary tracking.':'Clarifiers are excluded from primary tracking.'};
-  try{
-   const {commit}=this.repo.transact(repo=>{
+  const step={build:repo=>{
     if(repo.exists(path)){if(!repo.read(path).equals(bytes))throw fail(500,'Archive holds a different record for '+id);return {files:null}}
     const files={[path]:bytes};if(scoreBytes)files[scorePath]=scoreBytes;
     if(!this.synthetic){
@@ -668,12 +706,12 @@ export class ReadingService{
      files[REGISTRY]=pretty(registry);
     }
     return {files,message:'Archive service '+reg.mode+' reading '+archive.id+(this.synthetic?' (synthetic QA)':'')};
-   });
-   const done={...completion,archiveCommit:commit};
-   this.set(id,{state:'archived',archive_path:path,archive_commit:commit,completion:JSON.stringify(done),error:null});this.event(id,'archived',{commit});
-  }catch(err){
-   this.set(id,{state:'archive_pending',completion:JSON.stringify({...completion,state:'scored'}),error:String(err.message).slice(0,300)});this.event(id,'archive_retry',{error:String(err.message).slice(0,300)});
-  }
+   },
+   after:commit=>{const done={...completion,archiveCommit:commit};
+    this.set(id,{state:'archived',archive_path:path,archive_commit:commit,completion:JSON.stringify(done),error:null});this.event(id,'archived',{commit})},
+   pending:err=>{this.set(id,{state:'archive_pending',completion:JSON.stringify({...completion,state:'scored'}),error:String(err.message).slice(0,300)});this.event(id,'archive_retry',{error:String(err.message).slice(0,300)})}};
+  if(stepOnly)return step;
+  try{step.after(this.repo.transact(step.build).commit)}catch(err){step.pending(err)}
  }
  #archive(id){
   if(this.kindOf(id)==='manual')return this.#archiveManual(id);
