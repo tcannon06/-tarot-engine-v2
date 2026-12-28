@@ -25,6 +25,7 @@ import {coverage} from './coverage.mjs';
 import * as interp from './interp.mjs';
 import * as exp from './experiments.mjs';
 import {yesNoHistory,singleCardHistory} from './yesno.mjs';
+import {ClarificationIndex,clarificationScores} from './clarindex.mjs';
 import {createHash} from 'node:crypto';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
@@ -379,8 +380,9 @@ export class ReadingService{
    case 'supplemental_catalog':{this.#freshHistory();const head=this.repo.head();if(this.coverageCache?.head!==head)this.coverageCache={head,v:coverage(this.repo,JSON.parse(this.repo.read(sup.CATALOG)))};return this.coverageCache.v}
    case 'yes_no':{this.#freshHistory();return yesNoHistory(this.repo,q)}
    case 'single_card':{this.#freshHistory();return singleCardHistory(this.repo,q)}
+   case 'clarification_scores':{this.#freshHistory();this.clarIndex??=new ClarificationIndex(this.repo);return clarificationScores(this.clarIndex,q)}
    case 'communication':{this.#freshHistory();try{return communicationHistory(this.repo,q)}catch(e){throw fail(e.status??400,e.message)}}
-   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc, communication, supplemental_catalog, yes_no, single_card');
+   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc, communication, supplemental_catalog, yes_no, single_card, clarification_scores');
   }
  }
  reading(id){
