@@ -86,3 +86,27 @@ test('clarification index: reconciliation, integrity, filters, rankings, missing
   assert.equal(out.rankings[0].by,'clarifier');assert.equal(out.rankings[1].by,'combined');
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test('score_bounds report and clarification percentiles (stored analysis, read-only)',{skip:!ROOT&&'private archive clone not configured',timeout:300000},async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tarot-bounds-')),bare=join(dir,'origin.git');
+ execFileSync('git',['clone','-q','--bare','file://'+ROOT,bare]);
+ const shim=join(HERE,'fake_primary_python.py');chmodSync(shim,0o755);
+ const s=new ReadingService({dataDir:join(dir,'data'),remote:bare,python:shim}).init();
+ try{
+  const head=git(bare,'rev-parse','main'),before=git(bare,'ls-tree','-r','main','data','reports');
+  const r=await s.history({mode:'score_bounds'});
+  assert.equal(r.readOnly,true);assert.ok(r.engineVerification.length===8&&r.engineVerification.every(v=>v.match));
+  assert.equal(r.simulation.benchmarkReproduction.exact,true);assert.equal(r.configuration.benchmark.positionWeighted,5.062710843373379);
+  const rec=show(bare,r.record);
+  assert.equal(r.summaryTable.find(x=>x.metric==='Exact attainable maximum').original,rec.exactBounds.views.adjusted.original.max.index);
+  assert.equal(r.simulation.original.mean,rec.simulation.stats['original.adjusted.index'].mean);
+  // Exact moments agree with the simulation within 4 standard errors.
+  for(const k of ['original','clarifier','combined'])assert.ok(Math.abs(r.simulation[k].mean-r.exactMoments.adjusted[k].mean)<4*r.simulation[k].seMean,k);
+  const c=await s.history({mode:'clarification_scores',withPercentiles:true,rankings:[{by:'combined',order:'lowest',n:3}]});
+  const row=c.rows.find(x=>x.comparable&&x.attainableClarifierRange);assert.ok(row.simulationPercentile.combined>0&&row.simulationPercentile.combined<=100);assert.ok(row.attainableClarifierRange.max<=100);
+  // Percentile is the stored simulated share at or below the value.
+  const h=rec.simulation.adjustedIndexFrequencies.combined,tot=Object.values(h).reduce((a,x)=>a+x,0);
+  assert.ok(Math.abs(row.simulationPercentile.combined-100*Object.entries(h).filter(([v])=>Number(v)<=row.combined+1e-9).reduce((a,[,n])=>a+n,0)/tot)<1e-9);
+  assert.equal(git(bare,'rev-parse','main'),head,'nothing written');assert.equal(git(bare,'ls-tree','-r','main','data','reports'),before);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});

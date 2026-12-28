@@ -26,6 +26,7 @@ import * as interp from './interp.mjs';
 import * as exp from './experiments.mjs';
 import {yesNoHistory,singleCardHistory} from './yesno.mjs';
 import {ClarificationIndex,clarificationScores} from './clarindex.mjs';
+import {loadBounds,scoreBounds,simPercentile} from './scorebounds.mjs';
 import {createHash} from 'node:crypto';
 import {assembleSupplementary} from './supplementary-assemble.mjs';
 import {scoreClarifierDelta} from './clarifier-score.mjs';
@@ -380,9 +381,18 @@ export class ReadingService{
    case 'supplemental_catalog':{this.#freshHistory();const head=this.repo.head();if(this.coverageCache?.head!==head)this.coverageCache={head,v:coverage(this.repo,JSON.parse(this.repo.read(sup.CATALOG)))};return this.coverageCache.v}
    case 'yes_no':{this.#freshHistory();return yesNoHistory(this.repo,q)}
    case 'single_card':{this.#freshHistory();return singleCardHistory(this.repo,q)}
-   case 'clarification_scores':{this.#freshHistory();this.clarIndex??=new ClarificationIndex(this.repo);return clarificationScores(this.clarIndex,q)}
+   case 'clarification_scores':{this.#freshHistory();this.clarIndex??=new ClarificationIndex(this.repo);const out=clarificationScores(this.clarIndex,q);
+    // Integration with the stored distribution analysis: simulated percentile of each stored score, and the exact
+    // clarifier range attainable from that session's remaining cards.
+    const b=loadBounds(this.repo,this.boundsCache??={});
+    if(b&&q.withPercentiles){const cond=b.record.exactBounds.conditionalClarifierBoundsBySession;
+     const add=r=>({...r,simulationPercentile:{original:simPercentile(b,'original',r.original??r.adjusted?.original),clarifier:simPercentile(b,'clarifier',r.clarifier??r.adjusted?.clarifier),combined:simPercentile(b,'combined',r.combined??r.adjusted?.combined)},
+      attainableClarifierRange:cond[r.parent??r.parentId]?.adjusted??null});
+     out.rows=out.rows.map(add);for(const k of out.rankings??[])k.rows=k.rows.map(add);out.distributionSource=b.path}
+    return out}
+   case 'score_bounds':{this.#freshHistory();return scoreBounds(loadBounds(this.repo,this.boundsCache??={}),q)}
    case 'communication':{this.#freshHistory();try{return communicationHistory(this.repo,q)}catch(e){throw fail(e.status??400,e.message)}}
-   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc, communication, supplemental_catalog, yes_no, single_card, clarification_scores');
+   default:throw fail(400,'mode must be one of list, reading, spread_history, spread_by_date, card_records, monte_carlo, reconciliation, manual_comparison, csc, communication, supplemental_catalog, yes_no, single_card, clarification_scores, score_bounds');
   }
  }
  reading(id){
