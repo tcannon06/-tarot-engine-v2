@@ -35,7 +35,7 @@ export class ClarificationIndex{
   // Reading files by id (parents and clarifiers), with their blob ids.
   const byId=new Map();for(const [p,b] of files)if(p.startsWith('readings/')&&p.endsWith('.json')){const id=p.slice(p.lastIndexOf('/')+1,-5);if(!byId.has(id))byId.set(id,{path:p,blob:b})}
   const regByReading=new Map(files.has(REGISTRY)?this.#json(REGISTRY,files.get(REGISTRY),d=>Object.values(d.requests).filter(v=>v.readingId).map(v=>[v.readingId,{scoreBlob:v.scoreBlob??null}])):[]);
-  const TS=d=>({timestamp:d?.timestamp??null,completed:{at:d?.completed?.at??null},end:d?.end??null});
+  const TS=d=>({timestamp:d?.timestamp??null,completed:{at:d?.completed?.at??null},end:d?.end??null,drawVerification:d?.verification?.status??d?.verification?.state??null});
   const parentInfo=pid=>{const f=byId.get(pid);if(!f)return {id:pid,at:null,path:null,blob:null};const d=this.#json(f.path,f.blob,TS);
    return {id:pid,at:d?.timestamp??d?.completed?.at??d?.end??null,path:f.path,blob:f.blob}};
   const rows=[],unscored=[],excluded=[];const seen=new Set();
@@ -46,14 +46,16 @@ export class ClarificationIndex{
    const issues=[],checks={};
    checks.clarifierArchive=cf?(s.inputs?.clarifierBlob===cf.blob?'match':'mismatch'):'missing';
    checks.parentArchive=parent.blob?(s.inputs?.parentBlob===parent.blob?'match':'mismatch'):'missing';
-   checks.registryScoreBlob=reg?.scoreBlob?(reg.scoreBlob===blob?'match':'mismatch'):'not_recorded';
-   for(const [k,v] of Object.entries(checks))if(v!=='match')issues.push(k+': '+v);
+   // Clarifiers drawn by Python in a conversation (not the protected service) have no request-list entry of their own.
+   const conversationDraw=!!(c&&/visible_python|conversation/.test(c.drawVerification??''));
+   checks.registryScoreBlob=reg?.scoreBlob?(reg.scoreBlob===blob?'match':'mismatch'):conversationDraw?'not_applicable (conversation draw)':'not_recorded';
+   for(const [k,v] of Object.entries(checks))if(v!=='match'&&!/^not_applicable/.test(v))issues.push(k+': '+v);
    const a=s.adjusted,f=s.full,missing=[];
    for(const [k,v] of [['adjusted.total',a?.total],['full.total',f?.total]])if(!v)missing.push(k);
    if(s.counts?.missing)issues.push(s.counts.missing+' position score(s) missing in stored record');
    seen.add(id);
    rows.push({clarificationId:id,clarifiedAt:c?.timestamp??null,parentId:s.parent,parentAt:parent.at,
-    sourceKind:'clarifier-score-delta-v1',
+    sourceKind:'clarifier-score-delta-v1',drawVerification:conversationDraw?'conversation Python (not protected service)':'protected service',
     configuration:{configBlob:s.inputs?.configBlob??null,matrixVersion:s.inputs?.matrixVersion??null,matrixBlob:s.inputs?.matrixBlob??null,productionApproved:s.inputs?.productionApproved??null,weighting:s.weighting??null},
     eligible:{adjusted:a?.total?.n??null,full:f?.total?.n??null},
     adjusted:a?.total?{original:num(a.total.original),originalSum:num(a.total.originalSum),clarifier:num(a.total.clarifier),clarifierSum:num(a.total.clarifierSum),combined:num(a.total.combined)}:null,
