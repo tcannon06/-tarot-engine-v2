@@ -2,7 +2,7 @@
 // HTTPS + a bearer token (ChatGPT Actions, Claude, scripts) uses the same two calls.
 import {createServer} from 'node:http';
 import {timingSafeEqual,createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,statSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ReadingService} from './service.mjs';
@@ -30,7 +30,10 @@ export function createApp(service,{token,publicUrl,mcpSecret}){
   const send=(code,body)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(body))};
   const url=new URL(req.url,'http://local'),path=url.pathname;
   try{
-   if(req.method==='GET'&&path==='/health')return send(200,{status:'ok',startedAt:STARTED,uptimeS:Math.round(process.uptime()),disk:(({free,total})=>({freeMB:free&&Math.round(free/1048576),totalMB:total&&Math.round(total/1048576)}))(service.repo.disk(false)),version:(process.env.RENDER_GIT_COMMIT??'').slice(0,7)||null,tools:mcp?mcp.toolNames:null});
+   if(req.method==='GET'&&path==='/health')return send(200,{status:'ok',startedAt:STARTED,uptimeS:Math.round(process.uptime()),disk:(({free,total})=>{const MB=1048576,st=f=>{try{return statSync(f).size}catch{return 0}};
+    return {freeMB:free&&Math.round(free/MB),totalMB:total&&Math.round(total/MB),
+     archiveGitMB:service.repo.lastGit?Math.round(service.repo.lastGit.bytes/MB):null,archiveGitMeasuredAt:service.repo.lastGit?.at??null,
+     databaseMB:Math.round((st(join(service.dataDir,'service.sqlite'))+st(join(service.dataDir,'service.sqlite-wal')))/MB)}})(service.repo.disk(false)),version:(process.env.RENDER_GIT_COMMIT??'').slice(0,7)||null,tools:mcp?mcp.toolNames:null});
    if(req.method==='GET'&&path==='/openapi.json'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(openapi)}
    if(mcp&&mcp.matches(path)){
     const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>MAX_BODY)return send(413,{error:'payload too large'});chunks.push(c)}

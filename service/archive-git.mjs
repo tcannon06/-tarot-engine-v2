@@ -33,10 +33,27 @@ export class ArchiveRepo{
  // Disk usage of the data volume and of this working copy's .git (bytes).
  disk(withGit=true){let free=null,total=null;try{const f=statfsSync(dirname(this.dir));free=f.bavail*f.bsize;total=f.blocks*f.bsize}catch{}
   const walk=d=>{let n=0;try{for(const e of readdirSync(d,{withFileTypes:true})){const q=join(d,e.name);n+=e.isDirectory()?walk(q):statSync(q).size}}catch{}return n};
-  return {free,total,archiveGit:!withGit?null:existsSync(join(this.dir,'.git'))?walk(join(this.dir,'.git')):0}}
+  const archiveGit=!withGit?null:existsSync(join(this.dir,'.git'))?walk(join(this.dir,'.git')):0;if(archiveGit!==null)this.lastGit={bytes:archiveGit,at:new Date().toISOString()};
+  return {free,total,archiveGit,walk}}
  // The working copy is a disposable cache of the remote (every write is pushed before it counts),
  // so it can always be rebuilt: used when the volume is nearly full or the copy is damaged.
  rebuild(reason){console.log(JSON.stringify({archive:'rebuilding local copy',reason,before:this.disk()}));rmSync(this.dir,{recursive:true,force:true});this.known=null}
+ // Size control while running. Every commit leaves new versions of large archive files (the request list is
+ // several MB) as separate compressed objects, so the local copy grows with every reading; git's own
+ // clean-up does not keep up (and cannot run once the disk is nearly full). After a confirmed save the copy
+ // holds nothing that isn't on GitHub, so when it grows past the limit (or the disk runs low) it is replaced
+ // by a fresh shallow download. Free space is checked after every save; the copy's size every 10 saves.
+ #maintain(){
+  try{
+   const MB=1<<20,maxGit=Number(process.env.TAROT_ARCHIVE_MAX_GIT_MB??200)*MB,minFree=Number(process.env.TAROT_MIN_FREE_MB??300)*MB;
+   this.saves=(this.saves??0)+1;
+   const d=this.disk(false),low=d.free!==null&&d.free<minFree;
+   if(!low&&this.saves%10!==0)return;
+   const git=this.disk().archiveGit;
+   if(low||git>maxGit){const reason=low?'low disk space':'local copy above '+Math.round(maxGit/MB)+' MB';
+    this.rebuild(reason);this.#open();console.log(JSON.stringify({archive:'rebuilt',reason,after:{freeMB:Math.round(this.disk(false).free/MB),archiveGitMB:Math.round(this.disk().archiveGit/MB)}}))}
+  }catch(err){console.log(JSON.stringify({archive:'maintenance failed (will retry on the next save or request)',error:String(err.message).slice(0,200)}))}
+ }
  init(){
   const MB=1<<20,d=this.disk();console.log(JSON.stringify({archive:'startup disk',freeMB:d.free&&Math.round(d.free/MB),totalMB:d.total&&Math.round(d.total/MB),archiveGitMB:Math.round(d.archiveGit/MB)}));
   if(existsSync(join(this.dir,'.git'))&&((d.free!==null&&d.free<300*MB)||d.archiveGit>400*MB))this.rebuild('low disk space');
@@ -60,6 +77,7 @@ export class ArchiveRepo{
  startTiming(){this.timing={github:{count:0,ms:0,by:{}},local:{count:0,ms:0},retries:0}}
  stopTiming(){const t=this.timing;this.timing=null;return t}
  sync(){
+  if(!existsSync(join(this.dir,'.git'))){this.#open();return}   // the copy was rebuilt and its download didn't finish: start it again
   this.git(['fetch','-q','--depth=50','origin','+refs/heads/'+this.branch+':refs/remotes/origin/'+this.branch]);
   const remote=this.git(['rev-parse','refs/remotes/origin/'+this.branch]).trim();
   // Reset the working copy only when it may differ from the remote (another writer, or an unfinished local write).
@@ -113,6 +131,7 @@ export class ArchiveRepo{
    if(!(m&&commit.startsWith(m[2])||line&&/^\*\t/.test(line)&&/\[new branch\]/.test(line)))if(this.remoteHead()!==commit)throw new Error('Archive readback mismatch after push');
    for(const [p,data] of Object.entries(files))if(!Buffer.from(this.git(['show',commit+':'+p]),'utf8').equals(Buffer.from(data)))throw new Error('Archive file readback mismatch: '+p);
    this.dirty=false;this.known={head:commit,at:Date.now()};
+   this.#maintain();
    return {commit,result,changed:true};
   }
   throw last??new Error('Archive transaction failed');
