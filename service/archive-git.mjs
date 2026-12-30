@@ -50,6 +50,8 @@ export class ArchiveRepo{
    const d=this.disk(false),low=d.free!==null&&d.free<minFree;
    if(!low&&this.saves%10!==0)return;
    const git=this.disk().archiveGit;
+   // Replacing a copy that is already small frees almost nothing: then the disk itself is too small (warn, don't loop).
+   if(low&&git<=80*MB){console.log(JSON.stringify({archive:'disk nearly full but the local copy is already small: the disk needs to be larger',freeMB:Math.round(d.free/MB),archiveGitMB:Math.round(git/MB)}));return}
    if(low||git>maxGit){const reason=low?'low disk space':'local copy above '+Math.round(maxGit/MB)+' MB';
     this.rebuild(reason);this.#open();console.log(JSON.stringify({archive:'rebuilt',reason,after:{freeMB:Math.round(this.disk(false).free/MB),archiveGitMB:Math.round(this.disk().archiveGit/MB)}}))}
   }catch(err){console.log(JSON.stringify({archive:'maintenance failed (will retry on the next save or request)',error:String(err.message).slice(0,200)}))}
@@ -58,6 +60,7 @@ export class ArchiveRepo{
   const MB=1<<20,d=this.disk();console.log(JSON.stringify({archive:'startup disk',freeMB:d.free&&Math.round(d.free/MB),totalMB:d.total&&Math.round(d.total/MB),archiveGitMB:Math.round(d.archiveGit/MB)}));
   if(existsSync(join(this.dir,'.git'))&&((d.free!==null&&d.free<300*MB)||d.archiveGit>400*MB))this.rebuild('low disk space');
   try{this.#open()}catch(err){if(err.transient)throw err;this.rebuild(err.message.slice(0,200));this.#open()}   // any local damage: rebuild once from the remote
+  const a=this.disk();console.log(JSON.stringify({archive:'ready',freeMB:a.free&&Math.round(a.free/MB),archiveGitMB:Math.round(a.archiveGit/MB)}));
  }
  #open(){
   if(!existsSync(join(this.dir,'.git'))){
